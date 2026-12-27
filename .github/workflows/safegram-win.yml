@@ -80,14 +80,17 @@ jobs:
       - name: Free VM disk space
         shell: pwsh
         run: |
-          $before = (Get-PSDrive C).Free / 1GB
+          $beforeC = (Get-PSDrive C).Free / 1GB
+          $beforeD = if (Get-PSDrive D -ErrorAction SilentlyContinue) { (Get-PSDrive D).Free / 1GB } else { 0 }
           Get-Service docker -ErrorAction SilentlyContinue | Stop-Service -ErrorAction SilentlyContinue
           wsl --shutdown 2> $null
           Remove-Item "C:\Android\android-sdk", "C:\Program Files\dotnet", "C:\Miniconda", "C:\msys64", "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup", "$env:LOCALAPPDATA\Docker", "C:\ProgramData\DockerDesktop", "C:\Program Files\PostgreSQL", "C:\PostgreSQL", "C:\Program Files\MongoDB", "C:\Program Files\MySQL" -Recurse -Force -ErrorAction SilentlyContinue
           Remove-Item "C:\ghcup", "C:\cabal", "C:\Program Files\LLVM", "C:\vcpkg", "C:\tools\kotlinc", "C:\tools\php", "C:\tools\Apache24", "C:\tools\nginx-*", "C:\selenium", "C:\SeleniumWebDrivers", "C:\Program Files\R", "C:\Program Files (x86)\R", "C:\rtools*", "C:\Program Files\Google\Chrome*", "C:\Program Files (x86)\Google\Chrome*", "C:\Program Files\Mozilla Firefox*", "C:\ProgramData\Package Cache" -Recurse -Force -ErrorAction SilentlyContinue
           Get-ChildItem "C:\ProgramData\Microsoft\VisualStudio\Packages" -Exclude _Instances -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
           Remove-Item C:\hostedtoolcache\windows\Go*, C:\hostedtoolcache\windows\Ruby*, C:\hostedtoolcache\windows\PyPy*, C:\hostedtoolcache\windows\Java_*, C:\hostedtoolcache\windows\NuGet* -Recurse -Force -ErrorAction SilentlyContinue
-          Write-Host ('Disk free: {0:N1} GB -> {1:N1} GB' -f $before, ((Get-PSDrive C).Free / 1GB))
+          $afterC = (Get-PSDrive C).Free / 1GB
+          $afterD = if (Get-PSDrive D -ErrorAction SilentlyContinue) { (Get-PSDrive D).Free / 1GB } else { 0 }
+          Write-Host ('Disk free C: {0:N1} GB -> {1:N1} GB | D: {2:N1} GB -> {3:N1} GB' -f $beforeC, $afterC, $beforeD, $afterD)
           exit 0
 
       - name: Prepare build directories
@@ -210,6 +213,20 @@ jobs:
           path: ${{ env.LibrariesPath }}
           key: ${{ steps.cache-libs.outputs.cache-primary-key }}
 
+      - name: Reclaim temp and toolchain space before app build
+        if: ${{ inputs.warm_cache_only != true }}
+        shell: pwsh
+        run: |
+          Remove-Item "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup", "$env:USERPROFILE\.nuget\packages" -Recurse -Force -ErrorAction SilentlyContinue
+          Get-ChildItem "$env:LOCALAPPDATA\Temp" -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          Get-ChildItem "C:\Windows\Temp" -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          Get-PSDrive -PSProvider FileSystem | Select-Object Name, @{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}}, @{n='UsedGB';e={[math]::Round($_.Used/1GB,1)}} | Format-Table -AutoSize
+          Get-ChildItem $env:TBUILD -Force -ErrorAction SilentlyContinue | ForEach-Object {
+            $bytes = (Get-ChildItem $_.FullName -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+            Write-Host ("{0}: {1:N2} GB" -f $_.Name, ($bytes / 1GB))
+          }
+          exit 0
+
       - name: Stub DesktopPrivate headers
         if: ${{ inputs.warm_cache_only != true }}
         shell: bash
@@ -243,11 +260,12 @@ jobs:
             x64 ^
             %API_FLAGS% ^
             -D CMAKE_CONFIGURATION_TYPES=Release ^
-            -D DESKTOP_APP_SPECIAL_TARGET=win64 ^
+            -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT= ^
+            -D DESKTOP_APP_ENABLE_LTO=OFF ^
             -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON ^
             -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON
 
-          cmake --build ..\out --config Release --target Telegram --parallel
+          cmake --build ..\out --config Release --target Telegram
 
       - name: Package portable build and SHA-256 checksums
         if: ${{ inputs.warm_cache_only != true }}
