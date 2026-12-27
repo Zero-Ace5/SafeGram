@@ -61,15 +61,18 @@ jobs:
       - name: Validate API credentials
         shell: pwsh
         env:
-          API_ID: ${{ secrets.TDESKTOP_API_ID }}
-          API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
+          API_ID: ${{ secrets.TDESKTOP_API_ID || vars.TDESKTOP_API_ID }}
+          API_HASH: ${{ secrets.TDESKTOP_API_HASH || vars.TDESKTOP_API_HASH }}
           ALLOW_TEST: ${{ inputs.use_test_api == true }}
         run: |
+          if (-not [string]::IsNullOrWhiteSpace($env:API_HASH)) {
+            Write-Output "::add-mask::$env:API_HASH"
+          }
           if ([string]::IsNullOrWhiteSpace($env:API_ID) -or [string]::IsNullOrWhiteSpace($env:API_HASH)) {
             if ($env:ALLOW_TEST -eq 'True') {
               Write-Warning "TDESKTOP_API_ID/TDESKTOP_API_HASH not set; proceeding with TDESKTOP_API_TEST=ON."
             } else {
-              Write-Error "Missing repository secrets TDESKTOP_API_ID and/or TDESKTOP_API_HASH. Add them under Settings -> Secrets and variables -> Actions (or re-run with use_test_api=true)."
+              Write-Error "Missing TDESKTOP_API_ID and/or TDESKTOP_API_HASH. Add them under Settings -> Secrets and variables -> Actions -> Secrets (or re-run with use_test_api=true)."
               exit 1
             }
           }
@@ -224,9 +227,10 @@ jobs:
       - name: Configure and build SafeGram (Release x64)
         if: ${{ inputs.warm_cache_only != true }}
         env:
-          TDESKTOP_API_ID: ${{ secrets.TDESKTOP_API_ID }}
-          TDESKTOP_API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
+          TDESKTOP_API_ID: ${{ secrets.TDESKTOP_API_ID || vars.TDESKTOP_API_ID }}
+          TDESKTOP_API_HASH: ${{ secrets.TDESKTOP_API_HASH || vars.TDESKTOP_API_HASH }}
         run: |
+          if not "%TDESKTOP_API_HASH%"=="" echo ::add-mask::%TDESKTOP_API_HASH%
           cd %TBUILD%\%REPO_NAME%\Telegram
 
           if "%TDESKTOP_API_ID%"=="" (
