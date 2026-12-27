@@ -213,13 +213,40 @@ jobs:
           path: ${{ env.LibrariesPath }}
           key: ${{ steps.cache-libs.outputs.cache-primary-key }}
 
-      - name: Reclaim temp and toolchain space before app build
+      - name: Reclaim temp space and expand Windows pagefile
         if: ${{ inputs.warm_cache_only != true }}
         shell: pwsh
         run: |
           Remove-Item "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup", "$env:USERPROFILE\.nuget\packages" -Recurse -Force -ErrorAction SilentlyContinue
           Get-ChildItem "$env:LOCALAPPDATA\Temp" -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
           Get-ChildItem "C:\Windows\Temp" -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
+          # Expand pagefile to avoid MSVC C1060 / C3859 (code 1455) commit-limit exhaustion.
+          $osBefore = Get-CimInstance Win32_OperatingSystem
+          $freeC = (Get-PSDrive C).Free / 1GB
+          Write-Host ("Before pagefile change: TotalVirtual={0:N1} GB, FreeVirtual={1:N1} GB, FreeC={2:N1} GB" -f ($osBefore.TotalVirtualMemorySize / 1MB), ($osBefore.FreeVirtualMemory / 1MB), $freeC)
+          try {
+            $cs = Get-CimInstance Win32_ComputerSystem
+            if ($cs.AutomaticManagedPagefile) {
+              Set-CimInstance -InputObject $cs -Property @{ AutomaticManagedPagefile = $false }
+            }
+            $pf = Get-CimInstance Win32_PageFileSetting -Filter "Name='C:\\pagefile.sys'" -ErrorAction SilentlyContinue
+            $targetInit = if ($freeC -ge 50) { 16384 } elseif ($freeC -ge 30) { 8192 } else { 4096 }
+            $targetMax  = if ($freeC -ge 50) { 32768 } elseif ($freeC -ge 30) { 16384 } else { 12288 }
+            if ($pf) {
+              Set-CimInstance -InputObject $pf -Property @{ InitialSize = $targetInit; MaximumSize = $targetMax }
+            } else {
+              New-CimInstance -ClassName Win32_PageFileSetting -Property @{ Name = 'C:\pagefile.sys'; InitialSize = $targetInit; MaximumSize = $targetMax } | Out-Null
+            }
+          } catch {
+            Write-Warning "Pagefile resize skipped: $($_.Exception.Message)"
+          }
+          $osAfter = Get-CimInstance Win32_OperatingSystem
+          $totalVirtGB = $osAfter.TotalVirtualMemorySize / 1MB
+          $buildJobs = if ($totalVirtGB -ge 30) { 3 } else { 2 }
+          Write-Host ("After pagefile change: TotalVirtual={0:N1} GB, FreeVirtual={1:N1} GB, BUILD_JOBS={2}" -f $totalVirtGB, ($osAfter.FreeVirtualMemory / 1MB), $buildJobs)
+          "BUILD_JOBS=$buildJobs" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
           Get-PSDrive -PSProvider FileSystem | Select-Object Name, @{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}}, @{n='UsedGB';e={[math]::Round($_.Used/1GB,1)}} | Format-Table -AutoSize
           Get-ChildItem $env:TBUILD -Force -ErrorAction SilentlyContinue | ForEach-Object {
             $bytes = (Get-ChildItem $_.FullName -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
@@ -256,6 +283,28 @@ jobs:
             set API_FLAGS=-D TDESKTOP_API_ID=%TDESKTOP_API_ID% -D TDESKTOP_API_HASH=%TDESKTOP_API_HASH%
           )
 
+          if "%BUILD_JOBS%"=="" set BUILD_JOBS=2
+          where ninja >nul 2>nul
+          if errorlevel 1 goto use_msbuild
+
+          echo Using Ninja Multi-Config generator with --parallel %BUILD_JOBS%
+          call configure.bat ^
+            -G "Ninja Multi-Config" ^
+            %API_FLAGS% ^
+            -D CMAKE_CONFIGURATION_TYPES=Release ^
+            -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT= ^
+            -D DESKTOP_APP_ENABLE_LTO=OFF ^
+            -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON ^
+            -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON
+          if errorlevel 1 exit /b 1
+
+          cmake --build ..\out --config Release --target Telegram --parallel %BUILD_JOBS%
+          if errorlevel 1 exit /b 1
+          goto build_done
+
+          :use_msbuild
+          echo Ninja not found; falling back to MSBuild with _CL_=/MP%BUILD_JOBS%
+          set _CL_=/MP%BUILD_JOBS%
           call configure.bat ^
             x64 ^
             %API_FLAGS% ^
@@ -264,8 +313,12 @@ jobs:
             -D DESKTOP_APP_ENABLE_LTO=OFF ^
             -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON ^
             -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON
+          if errorlevel 1 exit /b 1
 
           cmake --build ..\out --config Release --target Telegram
+          if errorlevel 1 exit /b 1
+
+          :build_done
 
       - name: Package portable build and SHA-256 checksums
         if: ${{ inputs.warm_cache_only != true }}
