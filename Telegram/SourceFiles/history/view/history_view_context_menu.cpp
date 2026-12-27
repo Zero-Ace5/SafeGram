@@ -7,6 +7,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_context_menu.h"
 
+#include "ext/safegram_archive.h"
+#include "ext/safegram_metadata.h"
+#include "ext/safegram_ui.h"
+
+#include <QtGui/QClipboard>
+#include <QtGui/QGuiApplication>
+
 #include "api/api_attached_stickers.h"
 #include "api/api_editing.h"
 #include "api/api_global_privacy.h"
@@ -2030,6 +2037,90 @@ void FillContextMenuItems(
 
 	AddCopyLinkAction(result, link);
 	AddMessageActions(result, request, list);
+
+	if (item && item->isRegular() && !item->isLocal()) {
+		const auto controller = list->controller();
+		const auto owner = &item->history()->owner();
+		const auto peer = item->history()->peer;
+		const auto itemId = item->fullId();
+		const auto accountId = item->history()->session().userId().bare;
+		const auto peerId = peer->id.value;
+		const auto msgId = itemId.msg.bare;
+		auto &archive = SafeGram::ArchiveStore::Instance();
+
+		if (archive.hasEdits(accountId, peerId, msgId)) {
+			result->addAction(
+				u"View Local Edit History"_q,
+				[=] {
+					if (const auto live = owner->message(itemId)) {
+						SafeGram::ShowEditHistoryBox(controller, live);
+					}
+				},
+				&st::menuIconEdit);
+		}
+		if (archive.isBookmarked(accountId, peerId, msgId)) {
+			result->addAction(
+				u"Remove Local Bookmark"_q,
+				[=] {
+					SafeGram::ArchiveStore::Instance().removeBookmark(
+						accountId,
+						peerId,
+						msgId);
+					controller->showToast(u"Local bookmark removed."_q);
+				},
+				&st::menuIconLeaveAttention);
+		} else {
+			result->addAction(
+				u"Bookmark Locally"_q,
+				[=] {
+					if (const auto live = owner->message(itemId)) {
+						SafeGram::ShowAddBookmarkBox(controller, live);
+					}
+				},
+				&st::menuIconShowInFolder);
+		}
+		if (!archive.deletedForAccount(accountId, peerId).empty()) {
+			result->addAction(
+				u"Deleted Messages (This Chat)"_q,
+				[=] {
+					SafeGram::ShowDeletedArchiveBox(controller, peer->id);
+				},
+				&st::menuIconChatBubble);
+		}
+		result->addAction(
+			u"Jump to First Message"_q,
+			[=] {
+				controller->showPeerHistory(
+					peer,
+					Window::SectionShow::Way::ClearStack,
+					MsgId(1));
+			},
+			&st::menuIconShowInChat);
+		result->addAction(
+			u"Copy Peer & Message ID"_q,
+			[=] {
+				const auto text = u"Peer: %1 | Msg: %2"_q
+					.arg(SafeGram::FormatPeerId(peer->id))
+					.arg(msgId);
+				if (const auto cb = QGuiApplication::clipboard()) {
+					cb->setText(text);
+				}
+				controller->showToast(u"Copied: "_q + text);
+			},
+			&st::menuIconCopy);
+		const auto excluded = archive.isPeerExcluded(peerId);
+		result->addAction(
+			excluded
+				? u"Enable Anti-Delete for This Chat"_q
+				: u"Exclude This Chat from Anti-Delete"_q,
+			[=] {
+				SafeGram::ArchiveStore::Instance().togglePeerExcluded(peerId);
+				controller->showToast(excluded
+					? u"Local Anti-Delete enabled for this chat."_q
+					: u"This chat is now excluded from Local Anti-Delete."_q);
+			},
+			&st::menuIconLock);
+	}
 
 	const auto wasAmount = result->items().size();
 	if (const auto textItem = view ? view->textItem() : item) {

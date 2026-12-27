@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/history_widget.h"
 
+#include "ext/safegram_settings.h"
+
 #include "api/api_bot.h"
 #include "api/api_chat_participants.h"
 #include "api/api_compose_with_ai.h"
@@ -3963,7 +3965,10 @@ void HistoryWidget::setHistory(History *history) {
 		return;
 	}
 	_aiRewrite->setPeer(nullptr);
-	_pullToNext->setHistory(history);
+	_pullToNext->setHistory(
+		SafeGram::Settings::Instance().disableAutoNextChannel()
+			? nullptr
+			: history);
 
 	const auto was = _attachBotsMenu && _history && _history->peer->isUser();
 	const auto now = _attachBotsMenu && history && history->peer->isUser();

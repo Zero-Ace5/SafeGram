@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "info/profile/info_profile_values.h"
 
+#include "ext/safegram_settings.h"
+
 #include "api/api_chat_participants.h"
 #include "apiwrap.h"
 #include "base/timer_rpl.h"
@@ -168,13 +170,26 @@ rpl::producer<TextWithEntities> PhoneWithSpoilerValue(
 		not_null<UserData*> user,
 		rpl::producer<TextWithEntities> phone) {
 	if (!user->isSelf()) {
-		return phone;
+		return rpl::combine(
+			std::move(phone),
+			SafeGram::Settings::Instance().streamerModeValue()
+		) | rpl::map([](const TextWithEntities &phone, bool streamer) {
+			return streamer
+				? Ui::Text::Wrapped(phone, EntityType::Spoiler)
+				: phone;
+		});
 	}
 	return rpl::combine(
 		std::move(phone),
-		user->session().settings().phoneNumberHiddenValue()
-	) | rpl::map([](const TextWithEntities &phone, bool hidden) {
-		return hidden
+		user->session().settings().phoneNumberHiddenValue(),
+		SafeGram::Settings::Instance().hidePhoneNumberValue(),
+		SafeGram::Settings::Instance().streamerModeValue()
+	) | rpl::map([](
+			const TextWithEntities &phone,
+			bool hidden,
+			bool sgHide,
+			bool streamer) {
+		return (hidden || sgHide || streamer)
 			? Ui::Text::Wrapped(phone, EntityType::Spoiler)
 			: phone;
 	});

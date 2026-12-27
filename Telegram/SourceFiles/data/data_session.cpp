@@ -7,6 +7,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "data/data_session.h"
 
+#include "ext/safegram_archive.h"
+#include "ext/safegram_settings.h"
+
 #include "api/api_bot.h"
 #include "api/api_chat_participants.h"
 #include "api/api_premium.h"
@@ -3462,11 +3465,43 @@ void Session::processMessagesDeleted(
 		return;
 	}
 
+	const auto keepDeleted = [&](not_null<HistoryItem*> item) {
+		const auto &sg = SafeGram::Settings::Instance();
+		if (!sg.antiDelete()
+			|| !item->isRegular()
+			|| item->isLocal()
+			|| item->isService()
+			|| (item->out() && !sg.antiDeleteOwn())) {
+			return false;
+		}
+		const auto peer = item->history()->peer;
+		auto &archive = SafeGram::ArchiveStore::Instance();
+		if (archive.isPeerExcluded(peer->id.value)) {
+			return false;
+		}
+		archive.recordDeleted({
+			.accountId = _session->userId().bare,
+			.peerId = peer->id.value,
+			.msgId = item->id.bare,
+			.senderId = item->author()->id.value,
+			.senderName = item->author()->name(),
+			.peerTitle = peer->name(),
+			.date = static_cast<int64>(item->date()),
+			.deletedAt = static_cast<int64>(base::unixtime::now()),
+			.text = item->originalText().text,
+		});
+		notifyItemDataChange(item);
+		return true;
+	};
+
 	auto toDestroy = std::vector<not_null<HistoryItem*>>();
 	auto historiesToCheck = base::flat_set<not_null<History*>>();
 	for (const auto &messageId : data) {
 		const auto i = list ? list->find(messageId.v) : Messages::iterator();
 		if (list && i != list->end()) {
+			if (keepDeleted(i->second)) {
+				continue;
+			}
 			const auto history = i->second->history();
 			history->rememberDeletedMessage(messageId.v);
 			toDestroy.push_back(i->second);
@@ -3490,10 +3525,42 @@ void Session::processMessagesDeleted(
 
 void Session::processNonChannelMessagesDeleted(const QVector<MTPint> &data) {
 	Tgw::ClearNonChannelStorage(_session, data);
+	const auto keepDeleted = [&](not_null<HistoryItem*> item) {
+		const auto &sg = SafeGram::Settings::Instance();
+		if (!sg.antiDelete()
+			|| !item->isRegular()
+			|| item->isLocal()
+			|| item->isService()
+			|| (item->out() && !sg.antiDeleteOwn())) {
+			return false;
+		}
+		const auto peer = item->history()->peer;
+		auto &archive = SafeGram::ArchiveStore::Instance();
+		if (archive.isPeerExcluded(peer->id.value)) {
+			return false;
+		}
+		archive.recordDeleted({
+			.accountId = _session->userId().bare,
+			.peerId = peer->id.value,
+			.msgId = item->id.bare,
+			.senderId = item->author()->id.value,
+			.senderName = item->author()->name(),
+			.peerTitle = peer->name(),
+			.date = static_cast<int64>(item->date()),
+			.deletedAt = static_cast<int64>(base::unixtime::now()),
+			.text = item->originalText().text,
+		});
+		notifyItemDataChange(item);
+		return true;
+	};
+
 	auto toDestroy = std::vector<not_null<HistoryItem*>>();
 	auto historiesToCheck = base::flat_set<not_null<History*>>();
 	for (const auto &messageId : data) {
 		if (const auto item = nonChannelMessage(messageId.v)) {
+			if (keepDeleted(item)) {
+				continue;
+			}
 			const auto history = item->history();
 			toDestroy.push_back(item);
 			historiesToCheck.emplace(history);

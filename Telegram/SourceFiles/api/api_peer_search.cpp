@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "api/api_peer_search.h"
 
+#include "ext/safegram_settings.h"
+
 #include "api/api_single_message_search.h"
 #include "apiwrap.h"
 #include "data/data_session.h"
@@ -55,7 +57,8 @@ void PeerSearch::request(
 	cache.requested = true;
 	cache.result.query = _query;
 	if (_type != Type::WithSponsored
-		|| _query.size() < kMinSponsoredQueryLength) {
+		|| _query.size() < kMinSponsoredQueryLength
+		|| SafeGram::Settings::Instance().adBlock()) {
 		cache.sponsoredReady = true;
 	} else {
 		requestSponsored();

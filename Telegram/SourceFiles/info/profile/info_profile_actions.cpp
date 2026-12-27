@@ -7,6 +7,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "info/profile/info_profile_actions.h"
 
+#include "ext/safegram_metadata.h"
+#include "ext/safegram_settings.h"
+
 #include "api/api_blocked_peers.h"
 #include "api/api_chat_participants.h"
 #include "api/api_credits.h"
@@ -1905,6 +1908,25 @@ BlockPart DetailsFiller::makeInfo() {
 		if (!_topic) {
 			setupAboutContextMenu(about.text, AboutWithAdvancedValue(_peer));
 			SetupAboutPeerIdDrag(about.text, _peer);
+			if (SafeGram::Settings::Instance().showPeerMetadata()) {
+				const auto peerIdText = SafeGram::FormatPeerId(_peer->id);
+				const auto dcId = SafeGram::PeerDcId(_peer);
+				auto metaValue = peerIdText;
+				if (dcId > 0) {
+					metaValue += u"  •  DC "_q + QString::number(dcId);
+				}
+				if (const auto user = _peer->asUser()) {
+					const auto est = SafeGram::EstimateRegistrationDate(
+						peerToUser(user->id).bare);
+					if (!est.isEmpty()) {
+						metaValue += u"  •  "_q + est;
+					}
+				}
+				addInfoOneLine(
+					rpl::single(u"Peer ID / Info"_q),
+					rpl::single(TextWithEntities{ metaValue }),
+					u"Copy Peer ID"_q);
+			}
 		}
 	}
 	raw->toggleOn(tracker.atLeastOneShownValue());

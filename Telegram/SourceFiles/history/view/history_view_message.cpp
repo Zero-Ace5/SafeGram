@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_message.h"
 
+#include "ext/safegram_settings.h"
+
 #include "api/api_suggest_post.h"
 #include "api/api_transcribes.h"
 #include "base/qt/qt_key_modifiers.h"
@@ -6741,6 +6743,7 @@ Ui::BubbleRounding Message::countMessageRounding() const {
 			&& (rich->article.edgeBlocks().bottom == Block::VisualMedia);
 	};
 	const auto skipTail = smallBottom
+		|| SafeGram::Settings::Instance().compactBubbles()
 		|| (media && media->skipBubbleTail())
 		|| (rich && richMediaAtBottom())
 		|| (keyboard != nullptr)

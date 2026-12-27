@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/ui/dialogs_stories_content.h"
 
+#include "ext/safegram_settings.h"
+
 #include "api/api_stories.h"
 #include "apiwrap.h"
 #include "boxes/story_drafts_box.h"
@@ -182,9 +184,12 @@ rpl::producer<Content> ContentForSession(
 			stories->sourcesChanged(list),
 			session->api().stories().uploadsChanges(),
 			session->appConfig().refreshed(),
-			stories->viewedSelfTillChanged()
+			stories->viewedSelfTillChanged(),
+			SafeGram::Settings::Instance().hideStoriesValue() | rpl::to_empty
 		)) | rpl::on_next([=] {
-			consumer.put_next(state->next());
+			consumer.put_next(SafeGram::Settings::Instance().hideStories()
+				? Content()
+				: state->next());
 		}, result);
 		return result;
 	};

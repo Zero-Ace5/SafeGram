@@ -1,0 +1,306 @@
+name: SafeGram Windows x64 Release
+
+on:
+  push:
+    branches:
+      - safegram
+    tags:
+      - 'safegram-v*'
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - 'changelog.txt'
+      - 'LEGAL'
+      - 'LICENSE'
+  workflow_dispatch:
+    inputs:
+      warm_cache_only:
+        description: 'Only build & cache third-party libraries (skip Telegram.exe compile)'
+        type: boolean
+        required: false
+        default: false
+      use_test_api:
+        description: 'Allow TDESKTOP_API_TEST=ON if API secrets are not set yet (test DC only)'
+        type: boolean
+        required: false
+        default: false
+      publish_release:
+        description: 'Publish built portable zip as a GitHub Release'
+        type: boolean
+        required: false
+        default: false
+      release_tag:
+        description: 'Release tag (e.g. safegram-v7.5.4-1; required if publish_release=true)'
+        type: string
+        required: false
+        default: ''
+
+concurrency:
+  group: safegram-win64-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-win64:
+    name: Windows x64 Release
+    runs-on: windows-latest
+    timeout-minutes: 350
+
+    env:
+      PREPARE_PATH: "Telegram/build/prepare/prepare.py"
+      SKIP_DUMPSYMS: "1"
+      CARGO_INCREMENTAL: "0"
+
+    defaults:
+      run:
+        shell: cmd
+
+    steps:
+      - name: Validate API credentials
+        shell: pwsh
+        env:
+          API_ID: ${{ secrets.TDESKTOP_API_ID }}
+          API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
+          ALLOW_TEST: ${{ inputs.use_test_api == true }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:API_ID) -or [string]::IsNullOrWhiteSpace($env:API_HASH)) {
+            if ($env:ALLOW_TEST -eq 'True') {
+              Write-Warning "TDESKTOP_API_ID/TDESKTOP_API_HASH not set; proceeding with TDESKTOP_API_TEST=ON."
+            } else {
+              Write-Error "Missing repository secrets TDESKTOP_API_ID and/or TDESKTOP_API_HASH. Add them under Settings -> Secrets and variables -> Actions (or re-run with use_test_api=true)."
+              exit 1
+            }
+          }
+
+      - name: Free VM disk space
+        shell: pwsh
+        run: |
+          $before = (Get-PSDrive C).Free / 1GB
+          Get-Service docker -ErrorAction SilentlyContinue | Stop-Service -ErrorAction SilentlyContinue
+          wsl --shutdown 2> $null
+          Remove-Item "C:\Android\android-sdk", "C:\Program Files\dotnet", "C:\Miniconda", "C:\msys64", "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup", "$env:LOCALAPPDATA\Docker", "C:\ProgramData\DockerDesktop", "C:\Program Files\PostgreSQL", "C:\PostgreSQL", "C:\Program Files\MongoDB", "C:\Program Files\MySQL" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item "C:\ghcup", "C:\cabal", "C:\Program Files\LLVM", "C:\vcpkg", "C:\tools\kotlinc", "C:\tools\php", "C:\tools\Apache24", "C:\tools\nginx-*", "C:\selenium", "C:\SeleniumWebDrivers", "C:\Program Files\R", "C:\Program Files (x86)\R", "C:\rtools*", "C:\Program Files\Google\Chrome*", "C:\Program Files (x86)\Google\Chrome*", "C:\Program Files\Mozilla Firefox*", "C:\ProgramData\Package Cache" -Recurse -Force -ErrorAction SilentlyContinue
+          Get-ChildItem "C:\ProgramData\Microsoft\VisualStudio\Packages" -Exclude _Instances -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item C:\hostedtoolcache\windows\Go*, C:\hostedtoolcache\windows\Ruby*, C:\hostedtoolcache\windows\PyPy*, C:\hostedtoolcache\windows\Java_*, C:\hostedtoolcache\windows\NuGet* -Recurse -Force -ErrorAction SilentlyContinue
+          Write-Host ('Disk free: {0:N1} GB -> {1:N1} GB' -f $before, ((Get-PSDrive C).Free / 1GB))
+          exit 0
+
+      - name: Prepare build directories
+        run: |
+          mkdir %userprofile%\TBuild\Libraries
+          mklink /d %GITHUB_WORKSPACE%\TBuild %userprofile%\TBuild
+          echo TBUILD=%GITHUB_WORKSPACE%\TBuild>>%GITHUB_ENV%
+          echo LibrariesPath=%GITHUB_WORKSPACE%\TBuild\Libraries\win64>>%GITHUB_ENV%
+
+      - name: Resolve repository name
+        shell: bash
+        run: echo "REPO_NAME=${GITHUB_REPOSITORY##*/}" >> $GITHUB_ENV
+
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 1
+          path: ${{ env.TBUILD }}\${{ env.REPO_NAME }}
+
+      - name: Read SDK version and compute cache key
+        shell: bash
+        run: |
+          DOCPATH=$TBUILD/$REPO_NAME/docs/building-win.md
+          SDK="$(grep "SDK version" $DOCPATH | sed -r 's/.*\*\*(.*)\*\* SDK version.*/\1/')"
+          echo "SDK=$SDK" >> $GITHUB_ENV
+
+          sed -i '/CMAKE_${lang}_FLAGS_DEBUG_INIT/s/${_Zi}//' "$PROGRAMFILES"/CMake/share/cmake*/Modules/Platform/Windows-MSVC.cmake
+
+          echo "$(sha256sum $TBUILD/$REPO_NAME/$PREPARE_PATH | awk '{ print $1 }')" > CACHE_KEY.txt
+          echo "$SDK" >> CACHE_KEY.txt
+          echo "CACHE_KEY=$(sha256sum CACHE_KEY.txt | awk '{ print $1 }')" >> $GITHUB_ENV
+
+          git config --global user.email "ci@safegram.local"
+          git config --global user.name "SafeGram CI"
+
+      - name: Ensure MSVC 14.44 toolset and Windows SDK
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $hasToolset = $false
+          if (Test-Path $vswhere) {
+            $path = & $vswhere -products * -latest -requires Microsoft.VisualStudio.Component.VC.14.44.17.14.x86.x64 -property installationPath
+            if ($LASTEXITCODE -eq 0 -and $path) {
+              $hasToolset = $true
+              Write-Host "Found VC 14.44 toolset at $path"
+            }
+          }
+          if (-not $hasToolset) {
+            Write-Host "Installing MSVC 14.44 toolset and Windows SDK 26100..."
+            $exe = Join-Path $env:RUNNER_TEMP 'vs_buildtools.exe'
+            Invoke-WebRequest -Uri https://aka.ms/vs/17/release/vs_buildtools.exe -OutFile $exe
+            $p = Start-Process -FilePath $exe -Wait -PassThru -ArgumentList `
+              '--quiet','--wait','--norestart','--nocache', `
+              '--add','Microsoft.VisualStudio.Workload.VCTools', `
+              '--add','Microsoft.VisualStudio.Component.VC.14.44.17.14.x86.x64', `
+              '--add','Microsoft.VisualStudio.Component.Windows11SDK.26100'
+            Remove-Item $exe -Force -ErrorAction SilentlyContinue
+            if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { exit $p.ExitCode }
+          }
+
+      - name: Initialize Native Tools Command Prompt (x64, toolset 14.44)
+        uses: Eden-CI/msvc-dev-cmd@master
+        with:
+          arch: x64
+          sdk: ${{ env.SDK }}
+          toolset: 14.44
+
+      - name: Configure NuGet sources
+        run: |
+          nuget sources Disable -Name "Microsoft Visual Studio Offline Packages"
+          nuget sources Add -Source https://api.nuget.org/v3/index.json & exit 0
+
+      - name: Restore ThirdParty cache
+        id: cache-third-party
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.TBUILD }}\ThirdParty
+          key: ${{ runner.OS }}-${{ runner.arch }}-third-party-${{ env.CACHE_KEY }}
+          restore-keys: ${{ runner.OS }}-${{ runner.arch }}-third-party-
+
+      - name: Restore Libraries cache
+        id: cache-libs
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.LibrariesPath }}
+          key: ${{ runner.OS }}-safegram-win64-release-libs-${{ env.CACHE_KEY }}
+          restore-keys: ${{ runner.OS }}-safegram-win64-release-libs-
+
+      - name: Reset pruned Rust source stages if restored from cache
+        if: steps.cache-libs.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          for name in tlottie wallet-engine tinyasr tinylid tmath tmarkdown tdesktop_rust; do
+            if [ ! -f "$LibrariesPath/cache_keys/$name" ]; then
+              rm -rf "$LibrariesPath/$name"
+            fi
+          done
+
+      - name: Prepare third-party libraries
+        run: |
+          %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat silent
+
+      - name: Prune intermediate library build files
+        shell: bash
+        run: |
+          find "$LibrariesPath" '(' '(' ! '(' -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' -o -path '*/tlottie/*' -o -path '*/tdesktop_rust/out/src/*' -o -path '*/wallet-engine/*' -o -path '*/tinyasr/*' -o -path '*/tinylid/*' -o -path '*/tmath/*' -o -path '*/tmarkdown/*' ')' -type f ')' -o -empty ')' -delete
+
+      - name: Save ThirdParty cache
+        if: steps.cache-third-party.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.TBUILD }}\ThirdParty
+          key: ${{ steps.cache-third-party.outputs.cache-primary-key }}
+
+      - name: Save Libraries cache
+        if: steps.cache-libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.LibrariesPath }}
+          key: ${{ steps.cache-libs.outputs.cache-primary-key }}
+
+      - name: Stub DesktopPrivate headers
+        if: ${{ inputs.warm_cache_only != true }}
+        shell: bash
+        run: |
+          mkdir -p "$TBUILD/DesktopPrivate"
+          cat > "$TBUILD/DesktopPrivate/packer_private.h" <<'EOF'
+          const char *PrivateKey = "";
+          const char *PrivateBetaKey = "";
+          EOF
+          cat > "$TBUILD/DesktopPrivate/alpha_private.h" <<'EOF'
+          #pragma once
+          static const char *AlphaPrivateKey = "";
+          EOF
+
+      - name: Configure and build SafeGram (Release x64)
+        if: ${{ inputs.warm_cache_only != true }}
+        env:
+          TDESKTOP_API_ID: ${{ secrets.TDESKTOP_API_ID }}
+          TDESKTOP_API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
+        run: |
+          cd %TBUILD%\%REPO_NAME%\Telegram
+
+          if "%TDESKTOP_API_ID%"=="" (
+            set API_FLAGS=-D TDESKTOP_API_TEST=ON
+          ) else (
+            set API_FLAGS=-D TDESKTOP_API_ID=%TDESKTOP_API_ID% -D TDESKTOP_API_HASH=%TDESKTOP_API_HASH%
+          )
+
+          call configure.bat ^
+            x64 ^
+            %API_FLAGS% ^
+            -D CMAKE_CONFIGURATION_TYPES=Release ^
+            -D DESKTOP_APP_SPECIAL_TARGET=win64 ^
+            -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON ^
+            -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON
+
+          cmake --build ..\out --config Release --target Telegram --parallel
+
+      - name: Package portable build and SHA-256 checksums
+        if: ${{ inputs.warm_cache_only != true }}
+        shell: pwsh
+        run: |
+          $outDir = Join-Path $env:TBUILD "$env:REPO_NAME\out\Release"
+          $exe = Join-Path $outDir "Telegram.exe"
+          if (-not (Test-Path $exe)) {
+            Write-Error "Build output not found at $exe"
+            exit 1
+          }
+          $pkgDir = Join-Path $env:RUNNER_TEMP "SafeGram-win64-portable"
+          New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
+          Copy-Item $exe (Join-Path $pkgDir "SafeGram.exe")
+          $zipPath = Join-Path $env:RUNNER_TEMP "SafeGram-win64-portable.zip"
+          Compress-Archive -Path (Join-Path $pkgDir "*") -DestinationPath $zipPath -Force
+          $exeHash = (Get-FileHash (Join-Path $pkgDir "SafeGram.exe") -Algorithm SHA256).Hash.ToLower()
+          $zipHash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLower()
+          @(
+            "$exeHash  SafeGram.exe"
+            "$zipHash  SafeGram-win64-portable.zip"
+          ) | Set-Content -Path (Join-Path $env:RUNNER_TEMP "SHA256SUMS.txt") -Encoding ascii
+          Get-Content (Join-Path $env:RUNNER_TEMP "SHA256SUMS.txt")
+
+      - name: Upload portable artifact
+        if: ${{ inputs.warm_cache_only != true }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: SafeGram-win64-portable
+          path: |
+            ${{ runner.temp }}/SafeGram-win64-portable.zip
+            ${{ runner.temp }}/SHA256SUMS.txt
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: ${{ inputs.warm_cache_only != true && (startsWith(github.ref, 'refs/tags/safegram-v') || inputs.publish_release == true) }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          $tag = if ($env:GITHUB_REF -like 'refs/tags/*') {
+            $env:GITHUB_REF -replace '^refs/tags/', ''
+          } else {
+            $env:INPUT_TAG
+          }
+          if ([string]::IsNullOrWhiteSpace($tag)) {
+            Write-Error "No release tag specified."
+            exit 1
+          }
+          $zipPath = Join-Path $env:RUNNER_TEMP "SafeGram-win64-portable.zip"
+          $sumsPath = Join-Path $env:RUNNER_TEMP "SHA256SUMS.txt"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $zipPath $sumsPath --clobber
+          } else {
+            gh release create $tag $zipPath $sumsPath `
+              --title "SafeGram $tag" `
+              --notes "Automated Windows x64 Release build from commit $env:GITHUB_SHA.`nAuto-updater and crash reports disabled."
+          }

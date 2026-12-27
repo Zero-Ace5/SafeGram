@@ -7,6 +7,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/history_item.h"
 
+#include "ext/safegram_archive.h"
+#include "ext/safegram_settings.h"
+
 #include "api/api_premium.h"
 #include "api/api_sensitive_content.h"
 #include "api/api_text_entities.h"
@@ -2463,6 +2466,22 @@ void HistoryItem::applyEdition(HistoryMessageEdition &&edition) {
 	const auto editingMedia = isEditingMedia();
 	const auto updatingSavedLocalEdit = !edition.savePreviousMedia
 		&& editingMedia;
+	if (!updatingSavedLocalEdit
+		&& isRegular()
+		&& !isLocal()
+		&& SafeGram::Settings::Instance().editHistory()) {
+		const auto &prevText = originalText().text;
+		if (!prevText.isEmpty() && prevText != edition.textWithEntities.text) {
+			SafeGram::ArchiveStore::Instance().recordEdit(
+				history()->session().userId().bare,
+				history()->peer->id.value,
+				id.bare,
+				static_cast<int64>(edition.editDate > 0
+					? edition.editDate
+					: base::unixtime::now()),
+				prevText);
+		}
+	}
 	if (!editingMedia && edition.savePreviousMedia) {
 		savePreviousMedia();
 	}

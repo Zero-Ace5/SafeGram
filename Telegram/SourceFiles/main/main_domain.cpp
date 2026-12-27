@@ -7,6 +7,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "main/main_domain.h"
 
+#include "ext/safegram_settings.h"
+
+#include <algorithm>
+
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "core/crash_reports.h"
@@ -57,6 +61,10 @@ Domain::Domain(const QString &dataName)
 	}) | rpl::flatten_latest(
 	) | rpl::on_next([](const Data::PeerUpdate &update) {
 		CrashReports::SetAnnotation("Username", update.peer->username());
+	}, _lifetime);
+	SafeGram::Settings::Instance().changes(
+	) | rpl::on_next([=] {
+		_lastMaxAccounts = maxAccounts();
 	}, _lifetime);
 }
 
@@ -632,13 +640,8 @@ void Domain::scheduleWriteAccounts() {
 }
 
 int Domain::maxAccounts() const {
-	const auto premiumCount = ranges::count_if(accounts(), [](
-			const Main::Domain::AccountWithIndex &d) {
-		return d.account->sessionExists()
-			&& (d.account->session().premium()
-				|| d.account->session().isTestMode());
-	});
-	return std::min(int(premiumCount) + kMaxAccounts, kPremiumMaxAccounts);
+	const auto configured = SafeGram::Settings::Instance().maxAccounts();
+	return std::clamp(configured, kMaxAccounts, kPremiumMaxAccounts);
 }
 
 rpl::producer<int> Domain::maxAccountsChanges() const {

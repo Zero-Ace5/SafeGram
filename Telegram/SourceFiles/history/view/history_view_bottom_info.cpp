@@ -7,6 +7,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_bottom_info.h"
 
+#include "ext/safegram_archive.h"
+#include "ext/safegram_settings.h"
+
 #include "base/unixtime.h"
 #include "chat_helpers/emoji_interactions.h"
 #include "core/click_handler_types.h"
@@ -518,7 +521,10 @@ void BottomInfo::layoutDateText() {
 	const auto editedPrimary = !updated
 		&& (_data.flags & Data::Flag::EditedPrimary)
 		&& !(_data.flags & Data::Flag::ForwardedDate);
-	const auto edited = editedPrimary
+	const auto deletedPrefix = (_data.flags & Data::Flag::Deleted)
+		? u"[Deleted] "_q
+		: QString();
+	const auto edited = deletedPrefix + (editedPrimary
 		? QString()
 		: updated
 		? (tr::lng_ephemeral_updated(tr::now) + ' ')
@@ -528,15 +534,26 @@ void BottomInfo::layoutDateText() {
 		? (tr::lng_approximate(tr::now) + ' ')
 		: _data.scheduleRepeatPeriod
 		? (SchedulePeriodText(_data.scheduleRepeatPeriod) + ' ')
-		: QString();
+		: QString());
 	const auto author = _data.author;
 	const auto prefix = !author.isEmpty() ? u", "_q : QString();
+	const auto formatShortTime = [&] {
+		const auto locale = QLocale();
+		if (!SafeGram::Settings::Instance().showSecondsInTime()) {
+			return locale.toString(_data.date.time(), QLocale::ShortFormat);
+		}
+		const auto fmt = locale.timeFormat(QLocale::ShortFormat);
+		const auto usesAmPm = fmt.contains(u"ap"_q, Qt::CaseInsensitive);
+		return locale.toString(
+			_data.date.time(),
+			usesAmPm ? u"h:mm:ss AP"_q : u"HH:mm:ss"_q);
+	};
 	const auto date = editedPrimary
-		? FormatEditedDate(_data.date, _data.editedDate)
+		? (deletedPrefix + FormatEditedDate(_data.date, _data.editedDate))
 		: edited + ((_data.flags
 			& (Data::Flag::ForwardedDate | Data::Flag::FullDate))
 		? Ui::FormatDateTimeSavedFrom(_data.date)
-		: QLocale().toString(_data.date.time(), QLocale::ShortFormat));
+		: formatShortTime());
 	const auto afterAuthor = prefix + date;
 	const auto afterAuthorWidth = st::msgDateFont->width(afterAuthor);
 	const auto authorWidth = st::msgDateFont->width(author);
@@ -731,6 +748,12 @@ BottomInfo::Data BottomInfoDataFromMessage(not_null<Message*> message) {
 	}
 	if (IsAnchoredEphemeral(item)) {
 		result.flags |= Flag::Updated;
+	}
+	if (SafeGram::ArchiveStore::Instance().isDeleted(
+			item->history()->session().userId().bare,
+			item->history()->peer->id.value,
+			item->id.bare)) {
+		result.flags |= Flag::Deleted;
 	}
 	if (const auto views = item->Get<HistoryMessageViews>()) {
 		if (views->views.count >= 0) {

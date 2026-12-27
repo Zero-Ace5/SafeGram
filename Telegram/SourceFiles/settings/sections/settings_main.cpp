@@ -7,6 +7,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "settings/sections/settings_main.h"
 
+#include "ext/safegram_settings.h"
+#include "ext/safegram_ui.h"
+
 #include "api/api_cloud_password.h"
 #include "api/api_credits.h"
 #include "api/api_global_privacy.h"
@@ -271,6 +274,11 @@ void Cover::initViewers() {
 		updatePhoneText();
 	}, lifetime());
 
+	SafeGram::Settings::Instance().changes(
+	) | rpl::on_next([=] {
+		updatePhoneText();
+	}, lifetime());
+
 	Info::Profile::UsernameValue(
 		_user
 	) | rpl::on_next([=](const TextWithEntities &value) {
@@ -321,7 +329,9 @@ void Cover::refreshNameGeometry(int newWidth) {
 }
 
 void Cover::updatePhoneText() {
-	if (_user->session().settings().phoneNumberHidden()) {
+	if (_user->session().settings().phoneNumberHidden()
+		|| SafeGram::Settings::Instance().hidePhoneNumber()
+		|| SafeGram::Settings::Instance().streamerMode()) {
 		_phone->setMarkedText(
 			Ui::Text::Wrapped({ _phoneText }, EntityType::Spoiler));
 	} else {
@@ -439,6 +449,20 @@ void BuildSectionButtons(SectionBuilder &builder) {
 	});
 
 	builder.addSectionButton({
+		.title = rpl::single(u"SafeGram"_q),
+		.targetSection = SafeGramId(),
+		.icon = { &st::menuIconLock },
+		.keywords = {
+			u"safegram"_q,
+			u"adblock"_q,
+			u"anti-delete"_q,
+			u"streamer"_q,
+			u"bookmarks"_q,
+			u"privacy"_q,
+		},
+	});
+
+	builder.addSectionButton({
 		.title = tr::lng_settings_section_devices(),
 		.targetSection = CallsId(),
 		.icon = { &st::menuIconUnmute },
@@ -501,7 +525,8 @@ void BuildPremiumSection(SectionBuilder &builder) {
 	const auto controller = builder.controller();
 	const auto showOther = builder.showOther();
 
-	if (!session->premiumPossible()) {
+	if (!session->premiumPossible()
+		|| SafeGram::Settings::Instance().hideClutter()) {
 		return;
 	}
 

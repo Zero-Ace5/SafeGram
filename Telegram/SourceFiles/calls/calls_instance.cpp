@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "calls/calls_instance.h"
 
+#include "ext/safegram_settings.h"
+
 #include "apiwrap.h"
 #include "base/platform/base_platform_file_utilities.h"
 #include "base/unixtime.h"
@@ -281,6 +283,27 @@ void Instance::startOutgoingCall(
 			tr::now,
 			lt_user,
 			user->name())));
+		return;
+	}
+	if (!args.isConfirmed
+		&& SafeGram::Settings::Instance().confirmBeforeCall()) {
+		const auto session = &user->session();
+		const auto prompt = (args.video
+			? u"Start video call with %1?"_q
+			: u"Start voice call with %1?"_q).arg(user->name());
+		Ui::show(Ui::MakeConfirmBox({
+			.text = rpl::single(prompt),
+			.confirmed = crl::guard(session, [=](Fn<void()> close) {
+				close();
+				if (session->account().maybeSession() == session) {
+					startOutgoingCall(user, {
+						.video = args.video,
+						.isConfirmed = true,
+					});
+				}
+			}),
+			.confirmText = rpl::single(u"Call"_q),
+		}));
 		return;
 	}
 	const auto session = &user->session();
