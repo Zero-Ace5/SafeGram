@@ -1,104 +1,117 @@
-# [Telegram Desktop][telegram_desktop] – Official Messenger
+# SafeGram
 
-This is the complete source code and the build instructions for the official [Telegram][telegram] messenger desktop client, based on the [Telegram API][telegram_api] and the [MTProto][telegram_proto] secure protocol.
+A hardened, privacy-focused fork of [Telegram Desktop][tdesktop] **v7.5.4** built for Windows x64 — with client-side ad hiding, an encrypted local anti-delete & edit-history archive, privacy guards, and clean quality-of-life controls.
 
-[![Version](https://badge.fury.io/gh/telegramdesktop%2Ftdesktop.svg)](https://github.com/telegramdesktop/tdesktop/releases)
-[![Build Status](https://github.com/telegramdesktop/tdesktop/workflows/Windows./badge.svg)](https://github.com/telegramdesktop/tdesktop/actions)
-[![Build Status](https://github.com/telegramdesktop/tdesktop/workflows/MacOS./badge.svg)](https://github.com/telegramdesktop/tdesktop/actions)
-[![Build Status](https://github.com/telegramdesktop/tdesktop/workflows/Linux./badge.svg)](https://github.com/telegramdesktop/tdesktop/actions)
-[![Built with Depot](https://img.shields.io/badge/Built%20with-Depot.dev-46A75A)](https://depot.dev)
+[![SafeGram Windows x64 Release](https://github.com/Zero-Ace5/SafeGram/actions/workflows/safegram-win.yml/badge.svg)](https://github.com/Zero-Ace5/SafeGram/actions/workflows/safegram-win.yml)
+[![License: GPLv3](https://img.shields.io/badge/license-GPLv3%20%2B%20OpenSSL-blue.svg)](LICENSE)
 
-[![Preview of Telegram Desktop][preview_image]][preview_image_url]
+> **Security first:** Zero Ghost Mode, zero protocol spoofing, zero plugin/hooking runtime, zero third-party servers, zero telemetry. Upstream auto-updater and crash reporting are **disabled at compile time**.
 
-The source code is published under GPLv3 with OpenSSL exception, the license is available [here][license].
+---
 
-## Supported systems
+## Features
 
-The latest version is available for
+All custom logic is isolated under [`Telegram/SourceFiles/ext/`](Telegram/SourceFiles/ext/) with minimal surgical hooks into core `tdesktop`, making diffs straightforward to audit and rebase onto future Telegram releases. Configure everything under **Settings → SafeGram**.
 
-* [Windows 7 and above (64 bit)](https://telegram.org/dl/desktop/win64) ([portable](https://telegram.org/dl/desktop/win64_portable))
-* [Windows 7 and above (32 bit)](https://telegram.org/dl/desktop/win) ([portable](https://telegram.org/dl/desktop/win_portable))
-* [macOS 10.13 and above](https://telegram.org/dl/desktop/mac)
-* [Linux static build for 64 bit](https://telegram.org/dl/desktop/linux)
-* [Snap](https://snapcraft.io/telegram-desktop)
-* [Flatpak](https://flathub.org/apps/details/org.telegram.desktop)
+### Ad Block & Encrypted Local Archive
+- **Client-Side Ad Block** — hides sponsored messages in channels, bots, and peer search purely in the UI (no Premium spoofing, no fake view events).
+- **Local Anti-Delete** — passively keeps deleted incoming messages (optionally your own too) and marks them with a `[Deleted]` timestamp prefix instead of removing them from view.
+- **Local Edit History** — saves previous text versions before edits; right-click any edited message → **View Local Edit History** (with **Copy All**).
+- **Local Message Bookmarks** — right-click any message → **Bookmark Locally** with an optional private note and jump-to-message browser.
+- **Per-Chat Opt-Out** — exclude any sensitive chat from local anti-delete & edit capture right from the message context menu.
+- **Retention & 1-Click Wipe** — auto-prune archive after `7`, `30`, `90` days, or keep `Forever`, plus instant permanent wipe.
+- **Encrypted at Rest (`tdata/safegram/archive.enc`)** — compressed with `zlib` and encrypted with **AES-256-GCM** using a random 256-bit key (`archive.key`) protected by **Windows DPAPI** (`CryptProtectData` / `CryptUnprotectData`), with `OPENSSL_cleanse` wiping key/plaintext buffers in memory.
 
-## Old system versions
+### Privacy & Safety Guards
+- **Streamer Mode** — hides notification sender names/previews and spoilers phone numbers during screen sharing.
+- **Hide Phone Number** — masks your phone number in Settings and Profile headers (on by default).
+- **Confirm Before Outgoing Calls** — confirmation prompt before starting voice or video calls.
 
-Version **4.9.9** was the last that supports older systems
+### Appearance & Quality of Life
+- **Hide Stories Bar** — removes the top stories strip cleanly.
+- **Disable Pull-to-Next Channel** — prevents accidental channel switching when scrolling past the bottom.
+- **Compact Tailless Bubbles** — cleaner Material-inspired message bubble corners.
+- **Seconds in Timestamps** — shows `HH:mm:ss` / `h:mm:ss AP` on messages.
+- **Offline Peer Metadata** — displays Peer ID, DC ID, and approximate account registration date in profiles (computed locally, zero network calls).
+- **Hide Settings Clutter** — hides Premium/Stars/Gift/Business upsell blocks from the main Settings list.
+- **Local Account Slot Limit** — configurable between `3`, `6`, or `10` local accounts.
+- **Context Menu Extras** — *Jump to First Message*, *Copy Peer & Message ID*, *View Local Edit History*, *Bookmark Locally*, *Deleted Messages (This Chat)*, and per-chat Anti-Delete toggle.
 
-* [macOS 10.12](https://github.com/telegramdesktop/tdesktop/releases/tag/v4.9.9)
-* [Linux with glibc < 2.28 static build](https://github.com/telegramdesktop/tdesktop/releases/tag/v4.9.9)
+---
 
-Version **2.4.4** was the last that supports older systems
+## Explicitly Excluded (Safety & ToS)
 
-* [OS X 10.10 and 10.11](https://updates.tdesktop.com/tosx/tsetup-osx.2.4.4.dmg)
-* [Linux static build for 32 bit](https://updates.tdesktop.com/tlinux32/tsetup32.2.4.4.tar.xz)
+SafeGram intentionally omits features that compromise account security, violate Telegram's protocol expectations, or expand the attack surface:
 
-Version **1.8.15** was the last that supports older systems
+- No **Ghost Mode** (no read-receipt, typing, or online-status spoofing)
+- No **`noforwards` / protected-chat save bypass** or **view-once TTL bypass**
+- No **automated mass actions** (no bulk delete loops or staggered auto-forwarders)
+- No **fake local Telegram Premium spoofing** or upload-speed protocol hacks
+- No **Python / native hooking plugin runtime** (prevents arbitrary code execution inside the app process)
+- No **remote forced-update metadata channels**, **analytics**, or **third-party endpoints**
 
-* [Windows XP and Vista](https://updates.tdesktop.com/tsetup/tsetup.1.8.15.exe) ([portable](https://updates.tdesktop.com/tsetup/tportable.1.8.15.zip))
-* [OS X 10.8 and 10.9](https://updates.tdesktop.com/tmac/tsetup.1.8.15.dmg)
-* [OS X 10.6 and 10.7](https://updates.tdesktop.com/tmac32/tsetup32.1.8.15.dmg)
+---
 
-## Third-party
+## Download & Verify
 
-* Qt 6 ([LGPL](http://doc.qt.io/qt-6/lgpl.html)) slightly patched
-* OpenSSL 3.2.1 ([Apache License 2.0](https://openssl-library.org/source/license/apache-license-2.0.txt))
-* WebRTC ([New BSD License](https://github.com/desktop-app/tg_owt/blob/master/LICENSE))
-* zlib ([zlib License](http://www.zlib.net/zlib_license.html))
-* LZMA SDK 9.20 ([public domain](http://www.7-zip.org/sdk.html))
-* liblzma ([public domain](http://tukaani.org/xz/))
-* Google Breakpad ([License](https://chromium.googlesource.com/breakpad/breakpad/+/master/LICENSE))
-* Google Crashpad ([Apache License 2.0](https://chromium.googlesource.com/crashpad/crashpad/+/master/LICENSE))
-* GYP ([BSD License](https://github.com/bnoordhuis/gyp/blob/master/LICENSE))
-* Ninja ([Apache License 2.0](https://github.com/ninja-build/ninja/blob/master/COPYING))
-* OpenAL Soft ([LGPL](https://github.com/kcat/openal-soft/blob/master/COPYING))
-* Opus codec ([BSD License](http://www.opus-codec.org/license/))
-* FFmpeg ([LGPL](https://www.ffmpeg.org/legal.html))
-* Guideline Support Library ([MIT License](https://github.com/Microsoft/GSL/blob/master/LICENSE))
-* Range-v3 ([Boost License](https://github.com/ericniebler/range-v3/blob/master/LICENSE.txt))
-* Open Sans font ([Apache License 2.0](http://www.apache.org/licenses/LICENSE-2.0.html))
-* Vazirmatn font ([SIL Open Font License 1.1](https://github.com/rastikerdar/vazirmatn/blob/master/OFL.txt))
-* Emoji alpha codes ([MIT License](https://github.com/joypixels/emoji-toolkit/blob/master/extras/alpha-codes/LICENSE.md))
-* xxHash ([BSD License](https://github.com/Cyan4973/xxHash/blob/dev/LICENSE))
-* QR Code generator ([MIT License](https://github.com/nayuki/QR-Code-generator#license))
-* CMake ([New BSD License](https://github.com/Kitware/CMake/blob/master/Copyright.txt))
-* Hunspell ([LGPL](https://github.com/hunspell/hunspell/blob/master/COPYING.LESSER))
-* zxcvbn-c ([MIT License](https://github.com/tsyrogit/zxcvbn-c/blob/master/LICENSE.txt))
-* twidget ([BSD 3-Clause License](https://github.com/TelegramMessenger/twidget/blob/main/LICENSE))
-* litehtml ([BSD 3-Clause License](https://github.com/litehtml/litehtml/blob/master/LICENSE))
-* Gumbo ([Apache License 2.0](https://github.com/google/gumbo-parser/blob/master/COPYING))
-* Nova ([Mozilla Public License 2.0](https://github.com/trynova/nova/blob/main/LICENSE.md))
-* FrequencyWords by Hermit Dave ([Creative Commons Attribution-ShareAlike 4.0](https://creativecommons.org/licenses/by-sa/4.0/))
+1. Grab `SafeGram-win64-portable.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/Zero-Ace5/SafeGram/releases) (or from the **Artifacts** section of a completed [SafeGram Windows x64 Release](https://github.com/Zero-Ace5/SafeGram/actions/workflows/safegram-win.yml) run).
+2. Verify SHA-256 checksums before running:
 
-## Build instructions
+```powershell
+Get-FileHash .\SafeGram-win64-portable.zip -Algorithm SHA256
+Get-FileHash .\SafeGram.exe -Algorithm SHA256
+Get-Content .\SHA256SUMS.txt
+```
 
-* [Windows][win]
-* [macOS][mac]
-* [GNU/Linux using Docker][linux]
+3. Run `SafeGram.exe` in its own dedicated folder (portable mode stores settings and `tdata/safegram/` next to the executable).
 
-[//]: # (LINKS)
-[telegram]: https://telegram.org
-[telegram_desktop]: https://desktop.telegram.org
+---
+
+## Build via GitHub Actions (No Local 60+ GB Toolchain Needed)
+
+Builds are fully automated on `windows-latest` via [`.github/workflows/safegram-win.yml`](.github/workflows/safegram-win.yml) (`Ninja Multi-Config`, MSVC `14.44`, Release x64, `/Z7` debug info stripped, LTO off, auto-updater & crash reports disabled).
+
+1. Fork this repository as **Public** (recommended for free Windows CI minutes and GPLv3 transparency).
+2. Enable **Actions** and keep only **SafeGram Windows x64 Release** enabled.
+3. Obtain your own `api_id` and `api_hash` from [my.telegram.org/apps](https://my.telegram.org/apps) and store them as repository **Secrets**:
+   - `TDESKTOP_API_ID`
+   - `TDESKTOP_API_HASH`
+4. Push to `safegram` to build an artifact, or push a `safegram-v*` tag to auto-publish a GitHub Release:
+
+```powershell
+git tag safegram-v7.5.4-1
+git push origin safegram-v7.5.4-1
+```
+
+> **Note:** Editing Markdown files (`*.md`) does not trigger a CI rebuild (`paths-ignore`).
+
+### Local Build Instructions (Upstream)
+
+If you prefer building locally:
+
+- [Windows](docs/building-win.md)
+- [macOS](docs/building-mac.md)
+- [GNU/Linux using Docker](docs/building-linux.md)
+
+---
+
+## Data Storage & Security Notes
+
+- **Settings:** `tdata/safegram/settings.json` (plain JSON toggles only, written atomically with owner-only permissions).
+- **Archive:** `tdata/safegram/archive.enc` (AES-256-GCM encrypted payload) + `tdata/safegram/archive.key` (DPAPI-protected master key tied to your Windows user profile; moving `tdata/safegram/` to another Windows account/PC fails closed).
+- **API Credentials:** Injected only at CI build time from GitHub Secrets — never committed to source.
+- **Updates:** Manual only (via GitHub Releases or building from source). Official `telegramdesktop` auto-updater is compiled out.
+
+---
+
+## Credits & License
+
+Built on [Telegram Desktop][tdesktop] (`v7.5.4`) using the [Telegram API][telegram_api] and [MTProto][telegram_proto]. Feature inspiration from [Materialgram](https://github.com/kukuruzka165/materialgram) and [AyuGramDesktop](https://github.com/AyuGram/AyuGramDesktop) (strictly excluding ToS-breaking and protocol-spoofing features).
+
+Core third-party libraries include Qt 6, OpenSSL, WebRTC, FFmpeg, Opus, OpenAL Soft, zlib, lz4, xxHash, Hunspell, zxcvbn-c, GSL, Range-v3, QR Code generator, twidget, litehtml, Gumbo, and Nova — see [`LEGAL`](LEGAL) for full notices.
+
+Licensed under **GNU GPLv3 with OpenSSL exception** — see [`LICENSE`](LICENSE).
+
+[tdesktop]: https://github.com/telegramdesktop/tdesktop
 [telegram_api]: https://core.telegram.org
 [telegram_proto]: https://core.telegram.org/mtproto
-[license]: LICENSE
-[win]: docs/building-win.md
-[mac]: docs/building-mac.md
-[linux]: docs/building-linux.md
-[preview_image]: https://github.com/telegramdesktop/tdesktop/blob/dev/docs/assets/preview.png "Preview of Telegram Desktop"
-[preview_image_url]: https://raw.githubusercontent.com/telegramdesktop/tdesktop/dev/docs/assets/preview.png
-
-## Thanks to
-
-<a href="https://depot.dev">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://depot.dev/assets/brand/1693758816/depot-logo-horizontal-on-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="https://depot.dev/assets/brand/1693758816/depot-logo-horizontal-on-light.svg">
-    <img alt="Depot" src="https://depot.dev/assets/brand/1693758816/depot-logo-horizontal-on-light.svg" width="150">
-  </picture>
-</a>
-
-CI infrastructure sponsored by [Depot](https://depot.dev) — fast GitHub Actions runners.
-
