@@ -1,0 +1,198 @@
+name: SafeGram Weekly Upstream Sync
+
+on:
+  schedule:
+    # Mondays at 04:00 UTC (09:30 IST)
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'auto_release merges & builds automatically; pr_only opens a PR for review'
+        type: choice
+        options:
+          - auto_release
+          - pr_only
+        required: false
+        default: auto_release
+      force_tag:
+        description: 'Optional upstream tag override (e.g. v7.5.5; empty = latest stable release)'
+        type: string
+        required: false
+        default: ''
+
+concurrency:
+  group: safegram-upstream-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: read
+
+jobs:
+  check-and-merge:
+    name: Check & Merge Upstream Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    outputs:
+      should_build: ${{ steps.sync.outputs.should_build }}
+      release_tag: ${{ steps.sync.outputs.release_tag }}
+      upstream_tag: ${{ steps.sync.outputs.upstream_tag }}
+
+    steps:
+      - name: Checkout safegram branch
+        uses: actions/checkout@v7
+        with:
+          ref: safegram
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Check latest upstream release and merge cleanly
+        id: sync
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          MODE: ${{ inputs.mode || 'auto_release' }}
+          FORCE_TAG: ${{ inputs.force_tag }}
+        run: |
+          set -euo pipefail
+          echo "should_build=false" >> "$GITHUB_OUTPUT"
+
+          if [ -n "$FORCE_TAG" ]; then
+            UPSTREAM_TAG="$FORCE_TAG"
+          else
+            UPSTREAM_TAG="$(curl -fsSL https://api.github.com/repos/telegramdesktop/tdesktop/releases/latest | jq -r '.tag_name')"
+          fi
+
+          if ! [[ "$UPSTREAM_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid or missing upstream tag: '$UPSTREAM_TAG'"
+            exit 1
+          fi
+          echo "Latest stable upstream tag: $UPSTREAM_TAG"
+          echo "upstream_tag=$UPSTREAM_TAG" >> "$GITHUB_OUTPUT"
+
+          RELEASE_TAG="safegram-${UPSTREAM_TAG}-1"
+          echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+
+          git fetch origin --tags --quiet
+          if git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null; then
+            echo "Tag ${RELEASE_TAG} already exists; nothing to do."
+            exit 0
+          fi
+
+          if ! git remote | grep -qx 'upstream'; then
+            git remote add upstream https://github.com/telegramdesktop/tdesktop.git
+          fi
+          git fetch --filter=blob:none upstream "refs/tags/${UPSTREAM_TAG}:refs/tags/${UPSTREAM_TAG}" --quiet
+
+          if git merge-base --is-ancestor "refs/tags/${UPSTREAM_TAG}" HEAD; then
+            echo "Upstream ${UPSTREAM_TAG} is already merged into safegram; nothing to do."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if ! git merge --no-commit --no-ff "refs/tags/${UPSTREAM_TAG}"; then
+            CONFLICTS="$(git diff --name-only --diff-filter=U | sort -u)"
+            git merge --abort || true
+            echo "::warning::Merge conflict with upstream ${UPSTREAM_TAG}"
+            echo "$CONFLICTS"
+
+            TITLE="SafeGram sync conflict: ${UPSTREAM_TAG}"
+            EXISTING="$(gh issue list -R "$REPO" --state open --search "in:title \"${TITLE}\"" --json number --jq 'length')"
+            if [ "${EXISTING:-0}" -eq 0 ]; then
+              {
+                echo "Automated weekly sync found a new upstream release (**${UPSTREAM_TAG}**), but merging into \`safegram\` hit conflicts."
+                echo ""
+                echo "### Conflicting Files"
+                echo '```'
+                echo "$CONFLICTS"
+                echo '```'
+                echo ""
+                echo "### Resolve Locally"
+                echo '```powershell'
+                echo "cd D:\Projects\SafeGram"
+                echo "git fetch upstream --tags"
+                echo "git merge ${UPSTREAM_TAG}"
+                echo "# resolve conflicts, verify ext/ hooks, then:"
+                echo "git tag ${RELEASE_TAG}"
+                echo "git push origin safegram ${RELEASE_TAG}"
+                echo '```'
+              } > conflict-body.md
+              gh issue create -R "$REPO" --title "$TITLE" --body-file conflict-body.md
+            fi
+            exit 0
+          fi
+
+          if [ ! -f Telegram/SourceFiles/ext/safegram_archive.cpp ] || [ ! -f .github/workflows/safegram-win.yml ]; then
+            git merge --abort || true
+            echo "::error::Critical SafeGram files missing after merge!"
+            exit 1
+          fi
+
+          git commit -m "chore(sync): merge upstream telegramdesktop/tdesktop ${UPSTREAM_TAG} into safegram"
+
+          if [ "$MODE" = "pr_only" ]; then
+            SYNC_BRANCH="sync/${UPSTREAM_TAG}"
+            git push origin "HEAD:refs/heads/${SYNC_BRANCH}" --force
+            EXISTING_PR="$(gh pr list -R "$REPO" --head "$SYNC_BRANCH" --state open --json number --jq 'length')"
+            if [ "${EXISTING_PR:-0}" -eq 0 ]; then
+              gh pr create -R "$REPO" \
+                --base safegram \
+                --head "$SYNC_BRANCH" \
+                --title "Sync upstream Telegram Desktop ${UPSTREAM_TAG}" \
+                --body "Clean automatic merge of upstream \`telegramdesktop/tdesktop\` tag **${UPSTREAM_TAG}** into \`safegram\`. Review diff and merge to build & release."
+            fi
+            echo "Opened/updated PR on branch ${SYNC_BRANCH}."
+            exit 0
+          fi
+
+          git push origin safegram
+          git tag -a "$RELEASE_TAG" -m "SafeGram automated sync to upstream ${UPSTREAM_TAG}"
+          git push origin "refs/tags/${RELEASE_TAG}"
+          echo "should_build=true" >> "$GITHUB_OUTPUT"
+          echo "Merged ${UPSTREAM_TAG} cleanly and pushed tag ${RELEASE_TAG}."
+
+  build-and-release:
+    name: Build & Publish Release
+    needs: [check-and-merge]
+    if: needs.check-and-merge.outputs.should_build == 'true'
+    uses: ./.github/workflows/safegram-win.yml
+    with:
+      publish_release: true
+      release_tag: ${{ needs.check-and-merge.outputs.release_tag }}
+      build_ref: ${{ needs.check-and-merge.outputs.release_tag }}
+    secrets: inherit
+
+  notify-failure:
+    name: Open Issue on Build Failure
+    needs: [check-and-merge, build-and-release]
+    if: failure() && needs.check-and-merge.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Create failure tracking issue
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.check-and-merge.outputs.release_tag }}
+          UPSTREAM_TAG: ${{ needs.check-and-merge.outputs.upstream_tag }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          TITLE="SafeGram auto-build failed: ${RELEASE_TAG}"
+          EXISTING="$(gh issue list -R "$REPO" --state open --search "in:title \"${TITLE}\"" --json number --jq 'length')"
+          if [ "${EXISTING:-0}" -eq 0 ]; then
+            {
+              echo "Upstream **${UPSTREAM_TAG}** merged cleanly and tagged **${RELEASE_TAG}**, but the Windows x64 Release build failed."
+              echo ""
+              echo "- **Workflow run:** ${RUN_URL}"
+              echo "- Check compiler errors in \`build-win64\` (most likely an upstream API signature change affecting a hook in \`Telegram/SourceFiles/\`)."
+            } > fail-body.md
+            gh issue create -R "$REPO" --title "$TITLE" --body-file fail-body.md
+          fi

@@ -12,6 +12,8 @@ on:
       - 'changelog.txt'
       - 'LEGAL'
       - 'LICENSE'
+      - '.github/workflows/safegram-publish.yml'
+      - '.github/workflows/safegram-upstream-sync.yml'
   workflow_dispatch:
     inputs:
       warm_cache_only:
@@ -34,19 +36,51 @@ on:
         type: string
         required: false
         default: ''
+  workflow_call:
+    inputs:
+      warm_cache_only:
+        type: boolean
+        required: false
+        default: false
+      use_test_api:
+        type: boolean
+        required: false
+        default: false
+      publish_release:
+        type: boolean
+        required: false
+        default: false
+      release_tag:
+        type: string
+        required: false
+        default: ''
+      build_ref:
+        type: string
+        required: false
+        default: ''
+    secrets:
+      TDESKTOP_API_ID:
+        required: false
+      TDESKTOP_API_HASH:
+        required: false
 
 concurrency:
-  group: safegram-win64-${{ github.ref }}
+  group: safegram-win64-${{ inputs.release_tag || github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: write
 
 jobs:
-  build-win64:
-    name: Windows x64 Release
+  prepare-cache:
+    name: Prepare Libraries Cache (Win64)
     runs-on: windows-latest
     timeout-minutes: 350
+
+    outputs:
+      sdk: ${{ steps.meta.outputs.sdk }}
+      cache_key: ${{ steps.meta.outputs.cache_key }}
+      build_sha: ${{ steps.meta.outputs.build_sha }}
 
     env:
       PREPARE_PATH: "Telegram/build/prepare/prepare.py"
@@ -58,25 +92,6 @@ jobs:
         shell: cmd
 
     steps:
-      - name: Validate API credentials
-        shell: pwsh
-        env:
-          API_ID: ${{ secrets.TDESKTOP_API_ID || vars.TDESKTOP_API_ID }}
-          API_HASH: ${{ secrets.TDESKTOP_API_HASH || vars.TDESKTOP_API_HASH }}
-          ALLOW_TEST: ${{ inputs.use_test_api == true }}
-        run: |
-          if (-not [string]::IsNullOrWhiteSpace($env:API_HASH)) {
-            Write-Output "::add-mask::$env:API_HASH"
-          }
-          if ([string]::IsNullOrWhiteSpace($env:API_ID) -or [string]::IsNullOrWhiteSpace($env:API_HASH)) {
-            if ($env:ALLOW_TEST -eq 'True') {
-              Write-Warning "TDESKTOP_API_ID/TDESKTOP_API_HASH not set; proceeding with TDESKTOP_API_TEST=ON."
-            } else {
-              Write-Error "Missing TDESKTOP_API_ID and/or TDESKTOP_API_HASH. Add them under Settings -> Secrets and variables -> Actions -> Secrets (or re-run with use_test_api=true)."
-              exit 1
-            }
-          }
-
       - name: Free VM disk space
         shell: pwsh
         run: |
@@ -107,22 +122,28 @@ jobs:
       - name: Checkout repository with submodules
         uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.build_ref || github.ref }}
           submodules: recursive
           fetch-depth: 1
           path: ${{ env.TBUILD }}\${{ env.REPO_NAME }}
 
       - name: Read SDK version and compute cache key
+        id: meta
         shell: bash
         run: |
           DOCPATH=$TBUILD/$REPO_NAME/docs/building-win.md
           SDK="$(grep "SDK version" $DOCPATH | sed -r 's/.*\*\*(.*)\*\* SDK version.*/\1/')"
           echo "SDK=$SDK" >> $GITHUB_ENV
-
-          sed -i '/CMAKE_${lang}_FLAGS_DEBUG_INIT/s/${_Zi}//' "$PROGRAMFILES"/CMake/share/cmake*/Modules/Platform/Windows-MSVC.cmake
+          echo "sdk=$SDK" >> $GITHUB_OUTPUT
 
           echo "$(sha256sum $TBUILD/$REPO_NAME/$PREPARE_PATH | awk '{ print $1 }')" > CACHE_KEY.txt
           echo "$SDK" >> CACHE_KEY.txt
-          echo "CACHE_KEY=$(sha256sum CACHE_KEY.txt | awk '{ print $1 }')" >> $GITHUB_ENV
+          CACHE_KEY="$(sha256sum CACHE_KEY.txt | awk '{ print $1 }')"
+          echo "CACHE_KEY=$CACHE_KEY" >> $GITHUB_ENV
+          echo "cache_key=$CACHE_KEY" >> $GITHUB_OUTPUT
+
+          BUILD_SHA="$(git -C "$TBUILD/$REPO_NAME" rev-parse HEAD)"
+          echo "build_sha=$BUILD_SHA" >> $GITHUB_OUTPUT
 
           git config --global user.email "ci@safegram.local"
           git config --global user.name "SafeGram CI"
@@ -213,8 +234,140 @@ jobs:
           path: ${{ env.LibrariesPath }}
           key: ${{ steps.cache-libs.outputs.cache-primary-key }}
 
+  build-win64:
+    name: Windows x64 Release
+    needs: [prepare-cache]
+    if: ${{ inputs.warm_cache_only != true }}
+    runs-on: windows-latest
+    timeout-minutes: 350
+
+    env:
+      SDK: ${{ needs.prepare-cache.outputs.sdk }}
+      CACHE_KEY: ${{ needs.prepare-cache.outputs.cache_key }}
+      BUILD_SHA: ${{ needs.prepare-cache.outputs.build_sha }}
+      SKIP_DUMPSYMS: "1"
+      CARGO_INCREMENTAL: "0"
+
+    defaults:
+      run:
+        shell: cmd
+
+    steps:
+      - name: Validate API credentials
+        shell: pwsh
+        env:
+          API_ID: ${{ secrets.TDESKTOP_API_ID || vars.TDESKTOP_API_ID }}
+          API_HASH: ${{ secrets.TDESKTOP_API_HASH || vars.TDESKTOP_API_HASH }}
+          ALLOW_TEST: ${{ inputs.use_test_api == true }}
+        run: |
+          if (-not [string]::IsNullOrWhiteSpace($env:API_HASH)) {
+            Write-Output "::add-mask::$env:API_HASH"
+          }
+          if ([string]::IsNullOrWhiteSpace($env:API_ID) -or [string]::IsNullOrWhiteSpace($env:API_HASH)) {
+            if ($env:ALLOW_TEST -eq 'True') {
+              Write-Warning "TDESKTOP_API_ID/TDESKTOP_API_HASH not set; proceeding with TDESKTOP_API_TEST=ON."
+            } else {
+              Write-Error "Missing TDESKTOP_API_ID and/or TDESKTOP_API_HASH. Add them under Settings -> Secrets and variables -> Actions -> Secrets (or re-run with use_test_api=true)."
+              exit 1
+            }
+          }
+
+      - name: Free VM disk space
+        shell: pwsh
+        run: |
+          $beforeC = (Get-PSDrive C).Free / 1GB
+          $beforeD = if (Get-PSDrive D -ErrorAction SilentlyContinue) { (Get-PSDrive D).Free / 1GB } else { 0 }
+          Get-Service docker -ErrorAction SilentlyContinue | Stop-Service -ErrorAction SilentlyContinue
+          wsl --shutdown 2> $null
+          Remove-Item "C:\Android\android-sdk", "C:\Program Files\dotnet", "C:\Miniconda", "C:\msys64", "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup", "$env:LOCALAPPDATA\Docker", "C:\ProgramData\DockerDesktop", "C:\Program Files\PostgreSQL", "C:\PostgreSQL", "C:\Program Files\MongoDB", "C:\Program Files\MySQL" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item "C:\ghcup", "C:\cabal", "C:\Program Files\LLVM", "C:\vcpkg", "C:\tools\kotlinc", "C:\tools\php", "C:\tools\Apache24", "C:\tools\nginx-*", "C:\selenium", "C:\SeleniumWebDrivers", "C:\Program Files\R", "C:\Program Files (x86)\R", "C:\rtools*", "C:\Program Files\Google\Chrome*", "C:\Program Files (x86)\Google\Chrome*", "C:\Program Files\Mozilla Firefox*", "C:\ProgramData\Package Cache" -Recurse -Force -ErrorAction SilentlyContinue
+          Get-ChildItem "C:\ProgramData\Microsoft\VisualStudio\Packages" -Exclude _Instances -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item C:\hostedtoolcache\windows\Go*, C:\hostedtoolcache\windows\Ruby*, C:\hostedtoolcache\windows\PyPy*, C:\hostedtoolcache\windows\Java_*, C:\hostedtoolcache\windows\NuGet* -Recurse -Force -ErrorAction SilentlyContinue
+          $afterC = (Get-PSDrive C).Free / 1GB
+          $afterD = if (Get-PSDrive D -ErrorAction SilentlyContinue) { (Get-PSDrive D).Free / 1GB } else { 0 }
+          Write-Host ('Disk free C: {0:N1} GB -> {1:N1} GB | D: {2:N1} GB -> {3:N1} GB' -f $beforeC, $afterC, $beforeD, $afterD)
+          exit 0
+
+      - name: Prepare build directories
+        run: |
+          mkdir %userprofile%\TBuild\Libraries
+          mklink /d %GITHUB_WORKSPACE%\TBuild %userprofile%\TBuild
+          echo TBUILD=%GITHUB_WORKSPACE%\TBuild>>%GITHUB_ENV%
+          echo LibrariesPath=%GITHUB_WORKSPACE%\TBuild\Libraries\win64>>%GITHUB_ENV%
+
+      - name: Resolve repository name
+        shell: bash
+        run: echo "REPO_NAME=${GITHUB_REPOSITORY##*/}" >> $GITHUB_ENV
+
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.build_ref || github.ref }}
+          submodules: recursive
+          fetch-depth: 1
+          path: ${{ env.TBUILD }}\${{ env.REPO_NAME }}
+
+      - name: Ensure MSVC 14.44 toolset and Windows SDK
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $hasToolset = $false
+          if (Test-Path $vswhere) {
+            $path = & $vswhere -products * -latest -requires Microsoft.VisualStudio.Component.VC.14.44.17.14.x86.x64 -property installationPath
+            if ($LASTEXITCODE -eq 0 -and $path) {
+              $hasToolset = $true
+              Write-Host "Found VC 14.44 toolset at $path"
+            }
+          }
+          if (-not $hasToolset) {
+            Write-Host "Installing MSVC 14.44 toolset and Windows SDK 26100..."
+            $exe = Join-Path $env:RUNNER_TEMP 'vs_buildtools.exe'
+            Invoke-WebRequest -Uri https://aka.ms/vs/17/release/vs_buildtools.exe -OutFile $exe
+            $p = Start-Process -FilePath $exe -Wait -PassThru -ArgumentList `
+              '--quiet','--wait','--norestart','--nocache', `
+              '--add','Microsoft.VisualStudio.Workload.VCTools', `
+              '--add','Microsoft.VisualStudio.Component.VC.14.44.17.14.x86.x64', `
+              '--add','Microsoft.VisualStudio.Component.Windows11SDK.26100'
+            Remove-Item $exe -Force -ErrorAction SilentlyContinue
+            if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { exit $p.ExitCode }
+          }
+
+      - name: Initialize Native Tools Command Prompt (x64, toolset 14.44)
+        uses: Eden-CI/msvc-dev-cmd@master
+        with:
+          arch: x64
+          sdk: ${{ env.SDK }}
+          toolset: 14.44
+
+      - name: Configure NuGet sources
+        run: |
+          nuget sources Disable -Name "Microsoft Visual Studio Offline Packages"
+          nuget sources Add -Source https://api.nuget.org/v3/index.json & exit 0
+
+      - name: Restore ThirdParty cache
+        id: cache-third-party
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.TBUILD }}\ThirdParty
+          key: ${{ runner.OS }}-${{ runner.arch }}-third-party-${{ env.CACHE_KEY }}
+
+      - name: Restore Libraries cache
+        id: cache-libs
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.LibrariesPath }}
+          key: ${{ runner.OS }}-safegram-win64-release-libs-${{ env.CACHE_KEY }}
+
+      - name: Verify caches restored
+        shell: pwsh
+        run: |
+          if ('${{ steps.cache-third-party.outputs.cache-hit }}' -ne 'true' -or '${{ steps.cache-libs.outputs.cache-hit }}' -ne 'true') {
+            Write-Error "Expected prepared caches were not found for key $env:CACHE_KEY."
+            exit 1
+          }
+          Write-Host "Both ThirdParty and Libraries caches restored for key $env:CACHE_KEY."
+
       - name: Reclaim temp space and expand Windows pagefile
-        if: ${{ inputs.warm_cache_only != true }}
         shell: pwsh
         run: |
           Remove-Item "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup", "$env:USERPROFILE\.nuget\packages" -Recurse -Force -ErrorAction SilentlyContinue
@@ -255,7 +408,6 @@ jobs:
           exit 0
 
       - name: Stub DesktopPrivate headers
-        if: ${{ inputs.warm_cache_only != true }}
         shell: bash
         run: |
           mkdir -p "$TBUILD/DesktopPrivate"
@@ -269,7 +421,6 @@ jobs:
           EOF
 
       - name: Configure and build SafeGram (Release x64)
-        if: ${{ inputs.warm_cache_only != true }}
         env:
           TDESKTOP_API_ID: ${{ secrets.TDESKTOP_API_ID || vars.TDESKTOP_API_ID }}
           TDESKTOP_API_HASH: ${{ secrets.TDESKTOP_API_HASH || vars.TDESKTOP_API_HASH }}
@@ -321,7 +472,6 @@ jobs:
           :build_done
 
       - name: Package portable build and SHA-256 checksums
-        if: ${{ inputs.warm_cache_only != true }}
         shell: pwsh
         run: |
           $outDir = Join-Path $env:TBUILD "$env:REPO_NAME\out\Release"
@@ -344,7 +494,6 @@ jobs:
           Get-Content (Join-Path $env:RUNNER_TEMP "SHA256SUMS.txt")
 
       - name: Upload portable artifact
-        if: ${{ inputs.warm_cache_only != true }}
         uses: actions/upload-artifact@v7
         with:
           name: SafeGram-win64-portable
@@ -354,28 +503,49 @@ jobs:
           retention-days: 14
 
       - name: Publish GitHub Release
-        if: ${{ inputs.warm_cache_only != true && (startsWith(github.ref, 'refs/tags/safegram-v') || inputs.publish_release == true) }}
+        if: ${{ startsWith(github.ref, 'refs/tags/safegram-v') || inputs.publish_release == true }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ inputs.build_ref || github.ref }}
         run: |
-          $tag = if ($env:GITHUB_REF -like 'refs/tags/*') {
-            $env:GITHUB_REF -replace '^refs/tags/', ''
-          } else {
+          $tag = if ($env:REF_NAME -like 'refs/tags/*') {
+            $env:REF_NAME -replace '^refs/tags/', ''
+          } elseif (-not [string]::IsNullOrWhiteSpace($env:INPUT_TAG)) {
             $env:INPUT_TAG
+          } else {
+            $env:REF_NAME
           }
-          if ([string]::IsNullOrWhiteSpace($tag)) {
-            Write-Error "No release tag specified."
+          if ($tag -notmatch '^safegram-v[0-9A-Za-z._-]+$') {
+            Write-Error "Invalid release tag '$tag'."
             exit 1
           }
           $zipPath = Join-Path $env:RUNNER_TEMP "SafeGram-win64-portable.zip"
           $sumsPath = Join-Path $env:RUNNER_TEMP "SHA256SUMS.txt"
+          $shortSha = $env:BUILD_SHA.Substring(0, 7)
+          $runUrl = "https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+          $notes = @"
+          Automated Windows x64 Release build published directly from GitHub Actions.
+
+          - **Build commit:** ``$env:BUILD_SHA`` (``$shortSha``)
+          - **Build run:** $runUrl
+          - **Security:** Upstream auto-updater & crash reports disabled at compile time; zero Ghost Mode, zero plugins, zero third-party telemetry.
+
+          ### Checksums
+          ``````
+          $(Get-Content $sumsPath -Raw)
+          ``````
+          "@
+          $notesFile = Join-Path $env:RUNNER_TEMP "release-notes.md"
+          $notes | Set-Content -Path $notesFile -Encoding utf8
+
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $zipPath $sumsPath --clobber
           } else {
             gh release create $tag $zipPath $sumsPath `
+              --target $env:BUILD_SHA `
               --title "SafeGram $tag" `
-              --notes "Automated Windows x64 Release build from commit $env:GITHUB_SHA.`nAuto-updater and crash reports disabled."
+              --notes-file $notesFile
           }

@@ -85,6 +85,13 @@ git push origin safegram-v7.5.4-1
 
 > **Note:** Editing Markdown files (`*.md`) does not trigger a CI rebuild (`paths-ignore`).
 
+### Automatic Weekly Upstream Updates
+
+[`.github/workflows/safegram-upstream-sync.yml`](.github/workflows/safegram-upstream-sync.yml) runs weekly (Mondays 04:00 UTC) to check `telegramdesktop/tdesktop` for new stable releases:
+- If a clean 3-way merge succeeds, it commits to `safegram`, tags `safegram-vX.Y.Z-1`, runs the chained `prepare-cache` → `build-win64` Windows Release build, and publishes the portable zip + `SHA256SUMS.txt` automatically as `github-actions[bot]`.
+- If a merge conflict or build error occurs, nothing broken is released and a GitHub Issue is opened listing the exact files/logs.
+- Manual trigger supports `mode: pr_only` if you want to review the diff before building.
+
 ### Local Build Instructions (Upstream)
 
 If you prefer building locally:
