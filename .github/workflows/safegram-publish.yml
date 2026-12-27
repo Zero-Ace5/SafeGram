@@ -1,0 +1,124 @@
+name: Publish SafeGram Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Completed SafeGram Windows x64 Release workflow run ID'
+        type: string
+        required: true
+        default: '52119232875'
+      tag:
+        description: 'Release tag to create/update (e.g. safegram-v7.5.4-1)'
+        type: string
+        required: true
+        default: 'safegram-v7.5.4-1'
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    name: Publish Artifact as GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Validate inputs and fetch build provenance
+        id: meta
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ inputs.run_id }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if ($env:RUN_ID -notmatch '^\d+$') {
+            Write-Error "Invalid run_id '$env:RUN_ID' (must be digits only)."
+            exit 1
+          }
+          if ($env:TAG -notmatch '^safegram-v[0-9A-Za-z._-]+$') {
+            Write-Error "Invalid tag '$env:TAG' (expected format: safegram-vX.Y.Z-N)."
+            exit 1
+          }
+          $runJson = gh api "repos/$env:REPO/actions/runs/$env:RUN_ID" | ConvertFrom-Json
+          if ($runJson.conclusion -ne 'success') {
+            Write-Error "Run $env:RUN_ID conclusion is '$($runJson.conclusion)', expected 'success'."
+            exit 1
+          }
+          "sha=$($runJson.head_sha)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "short_sha=$($runJson.head_sha.Substring(0, 7))" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "run_url=$($runJson.html_url)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Write-Host "Verified successful run $env:RUN_ID at commit $($runJson.head_sha)"
+
+      - name: Download build artifact and verify SHA-256
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          $dlDir = Join-Path $env:RUNNER_TEMP "safegram-artifact"
+          New-Item -ItemType Directory -Force -Path $dlDir | Out-Null
+          gh run download $env:RUN_ID -R $env:REPO -n "SafeGram-win64-portable" -D $dlDir
+          $zipPath = Join-Path $dlDir "SafeGram-win64-portable.zip"
+          $sumsPath = Join-Path $dlDir "SHA256SUMS.txt"
+          if (-not (Test-Path $zipPath) -or -not (Test-Path $sumsPath)) {
+            Write-Error "Expected SafeGram-win64-portable.zip and SHA256SUMS.txt not found."
+            Get-ChildItem $dlDir
+            exit 1
+          }
+          $expectedLine = Get-Content $sumsPath | Where-Object { $_ -match 'SafeGram-win64-portable\.zip$' } | Select-Object -First 1
+          if (-not $expectedLine) {
+            Write-Error "Zip checksum missing from SHA256SUMS.txt"
+            exit 1
+          }
+          $expectedHash = ($expectedLine -split '\s+')[0].ToLower()
+          $actualHash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLower()
+          if ($expectedHash -ne $actualHash) {
+            Write-Error "SHA-256 mismatch! expected=$expectedHash actual=$actualHash"
+            exit 1
+          }
+          Write-Host "SHA-256 verified: $actualHash"
+          Get-Content $sumsPath
+
+      - name: Create or update GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          BUILD_SHA: ${{ steps.meta.outputs.sha }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          RUN_URL: ${{ steps.meta.outputs.run_url }}
+        run: |
+          $dlDir = Join-Path $env:RUNNER_TEMP "safegram-artifact"
+          $zipPath = Join-Path $dlDir "SafeGram-win64-portable.zip"
+          $sumsPath = Join-Path $dlDir "SHA256SUMS.txt"
+          $notes = @"
+          Automated Windows x64 Release build published directly from GitHub Actions artifact.
+
+          - **Build commit:** ``$env:BUILD_SHA`` (``$env:SHORT_SHA``)
+          - **Build run:** $env:RUN_URL
+          - **Security:** Upstream auto-updater & crash reports disabled at compile time; zero Ghost Mode, zero plugins, zero third-party telemetry.
+          - **Base:** Telegram Desktop v7.5.4 (GPLv3 with OpenSSL exception)
+
+          ### Checksums
+          ``````
+          $(Get-Content $sumsPath -Raw)
+          ``````
+          "@
+          $notesFile = Join-Path $env:RUNNER_TEMP "release-notes.md"
+          $notes | Set-Content -Path $notesFile -Encoding utf8
+
+          gh release view $env:TAG -R $env:REPO 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:TAG $zipPath $sumsPath -R $env:REPO --clobber
+          } else {
+            gh release create $env:TAG $zipPath $sumsPath `
+              -R $env:REPO `
+              --target $env:BUILD_SHA `
+              --title "SafeGram $env:TAG" `
+              --notes-file $notesFile
+          }
