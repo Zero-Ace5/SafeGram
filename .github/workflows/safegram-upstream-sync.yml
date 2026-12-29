@@ -96,11 +96,24 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+          MERGE_OK=true
           if ! git merge --no-commit --no-ff "refs/tags/${UPSTREAM_TAG}"; then
-            CONFLICTS="$(git diff --name-only --diff-filter=U | sort -u)"
+            MERGE_OK=false
+          fi
+
+          # Drop any upstream workflow files (modified, conflicted, or newly added); keep only safegram-*.yml.
+          while IFS= read -r -d '' wf; do
+            git rm -f --ignore-unmatch -- "$wf" >/dev/null 2>&1 || rm -f -- "$wf"
+          done < <(find .github/workflows -maxdepth 1 -type f ! -name 'safegram-*.yml' -print0)
+          while IFS= read -r wf; do
+            [ -n "$wf" ] && git rm -f --ignore-unmatch -- "$wf" >/dev/null 2>&1 || true
+          done < <(git diff --name-only --diff-filter=U | grep -E '^\.github/workflows/' | grep -vE '^\.github/workflows/safegram-.*\.yml$' || true)
+
+          REMAINING_CONFLICTS="$(git diff --name-only --diff-filter=U | sort -u)"
+          if [ -n "$REMAINING_CONFLICTS" ]; then
             git merge --abort || true
             echo "::warning::Merge conflict with upstream ${UPSTREAM_TAG}"
-            echo "$CONFLICTS"
+            echo "$REMAINING_CONFLICTS"
 
             TITLE="SafeGram sync conflict: ${UPSTREAM_TAG}"
             EXISTING="$(gh issue list -R "$REPO" --state open --search "in:title \"${TITLE}\"" --json number --jq 'length')"
@@ -110,7 +123,7 @@ jobs:
                 echo ""
                 echo "### Conflicting Files"
                 echo '```'
-                echo "$CONFLICTS"
+                echo "$REMAINING_CONFLICTS"
                 echo '```'
                 echo ""
                 echo "### Resolve Locally"
@@ -118,7 +131,7 @@ jobs:
                 echo "cd D:\Projects\SafeGram"
                 echo "git fetch upstream --tags"
                 echo "git merge ${UPSTREAM_TAG}"
-                echo "# resolve conflicts, verify ext/ hooks, then:"
+                echo "# resolve conflicts, keep only safegram-*.yml in .github/workflows/, then:"
                 echo "git tag ${RELEASE_TAG}"
                 echo "git push origin safegram ${RELEASE_TAG}"
                 echo '```'
@@ -128,7 +141,12 @@ jobs:
             exit 0
           fi
 
-          if [ ! -f Telegram/SourceFiles/ext/safegram_archive.cpp ] || [ ! -f .github/workflows/safegram-win.yml ]; then
+          if [ "$MERGE_OK" = "false" ] && [ ! -f .git/MERGE_HEAD ]; then
+            echo "::error::git merge failed unexpectedly without creating MERGE_HEAD."
+            exit 1
+          fi
+
+          if [ ! -f Telegram/SourceFiles/ext/safegram_archive.cpp ] || [ ! -f .github/workflows/safegram-win.yml ] || [ ! -f .github/workflows/safegram-publish.yml ] || [ ! -f .github/workflows/safegram-upstream-sync.yml ]; then
             git merge --abort || true
             echo "::error::Critical SafeGram files missing after merge!"
             exit 1
