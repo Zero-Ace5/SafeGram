@@ -7,6 +7,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_top_bar_widget.h"
 
+#include "ext/safegram_settings.h"
+#include "history/admin_log/history_admin_log_section.h"
+#include "ui/widgets/tooltip.h"
+
 #include "api/api_chat_participants.h"
 #include "apiwrap.h"
 #include "base/call_delayed.h"
@@ -128,6 +132,7 @@ TopBarWidget::TopBarWidget(
 , _call(this, st::topBarCall)
 , _groupCall(this, st::topBarGroupCall)
 , _search(this, st::topBarSearch)
+, _recentActions(this, st::topBarRecentActions)
 , _infoToggle(this, st::topBarInfo)
 , _menuToggle(this, st::topBarMenuToggle)
 , _titlePeerText(st::windowMinWidth / 3)
@@ -161,6 +166,7 @@ TopBarWidget::TopBarWidget(
 	_groupCall->setClickedCallback([=] { groupCall(); });
 	_menuToggle->addClickHandler([=](auto) { showPeerMenu(); });
 	_menuToggle->setAcceptBoth(true, true);
+	_recentActions->setClickedCallback([=] { openRecentActions(); });
 	_infoToggle->setClickedCallback([=] { toggleInfoSection(); });
 	_back->setAcceptBoth();
 	_back->addClickHandler([=](Qt::MouseButton) {
@@ -264,10 +270,20 @@ TopBarWidget::TopBarWidget(
 		updateConnectingState();
 	}, lifetime());
 
+	SafeGram::Settings::Instance().changes(
+	) | rpl::on_next([=] {
+		updateControlsVisibility();
+	}, lifetime());
+
 	setCursor(style::cur_pointer);
 	_call->setAccessibleName(tr::lng_profile_action_short_call(tr::now));
 	_groupCall->setAccessibleName(tr::lng_group_call_title(tr::now));
 	_search->setAccessibleName(tr::lng_shortcuts_search(tr::now));
+	_recentActions->setAccessibleName(
+		tr::lng_manage_peer_recent_actions(tr::now));
+	Ui::InstallTooltip(_recentActions.data(), [] {
+		return tr::lng_manage_peer_recent_actions(tr::now);
+	});
 	_infoToggle->setAccessibleName(tr::lng_settings_section_info(tr::now));
 	_menuToggle->setAccessibleName(tr::lng_chat_menu(tr::now));
 	_back->setAccessibleName(tr::lng_go_back(tr::now));
@@ -469,6 +485,31 @@ void TopBarWidget::showCallMenu() {
 	_menu->popup(mapToGlobal(QPoint(
 		_call->x() + _call->width() + st::topBarMenuGroupCallSkip,
 		st::topBarMenuPosition.y())));
+}
+
+ChannelData *TopBarWidget::recentActionsChannel() const {
+	if (!SafeGram::Settings::Instance().recentActionsButton()
+		|| _activeChat.key.sublist()
+		|| (_activeChat.section != Section::History
+			&& !(_activeChat.section == Section::Replies
+				&& _activeChat.key.topic()))) {
+		return nullptr;
+	}
+	const auto peer = _activeChat.key.peer();
+	const auto channel = peer ? peer->asChannel() : nullptr;
+	if (!channel
+		|| channel->isMonoforum()
+		|| (!channel->hasAdminRights() && !channel->amCreator())) {
+		return nullptr;
+	}
+	return channel;
+}
+
+void TopBarWidget::openRecentActions() {
+	if (const auto channel = recentActionsChannel()) {
+		_controller->showSection(
+			std::make_shared<AdminLog::SectionMemento>(channel));
+	}
 }
 
 void TopBarWidget::toggleInfoSection() {
@@ -1319,6 +1360,10 @@ void TopBarWidget::updateControlsGeometry() {
 	} else {
 		_rightTaken += _menuToggle->width() + st::topBarSkip;
 	}
+	_recentActions->moveToRight(_rightTaken, otherButtonsTop);
+	if (!_recentActions->isHidden()) {
+		_rightTaken += _recentActions->width() + st::topBarCallSkip;
+	}
 	_infoToggle->moveToRight(_rightTaken, otherButtonsTop);
 	if (!_infoToggle->isHidden()) {
 		_infoToggle->moveToRight(_rightTaken, otherButtonsTop);
@@ -1442,6 +1487,9 @@ void TopBarWidget::updateControlsVisibility() {
 		&& !_chooseForReportReason
 		&& (_narrowRatio < 1.
 			|| (rootChatsListBar() && _activeChat.key.folder())));
+	_recentActions->setVisible(
+		recentActionsChannel() != nullptr
+		&& !_chooseForReportReason);
 	_infoToggle->setVisible(hasInfo
 		&& !isOneColumn
 		&& _controller->canShowThirdSection()

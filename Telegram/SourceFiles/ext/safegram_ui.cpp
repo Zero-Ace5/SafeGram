@@ -548,6 +548,13 @@ void SafeGramSection::setupContent() {
 		sg.hideClutter(),
 		[](bool v) { SafeGram::Settings::Instance().setHideClutter(v); });
 
+	addToggle(
+		u"Show Recent Actions Button in Chat Header"_q,
+		sg.recentActionsButton(),
+		[](bool v) {
+			SafeGram::Settings::Instance().setRecentActionsButton(v);
+		});
+
 	const auto accountsLabel = rpl::single(rpl::empty)
 		| rpl::then(SafeGram::Settings::Instance().changes())
 		| rpl::map([] {

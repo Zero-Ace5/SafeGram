@@ -16,6 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/rp_widget.h"
 #include "ui/unread_badge.h"
 
+class ChannelData;
 class QPainter;
 
 namespace style {
@@ -167,6 +168,8 @@ private:
 	void showGroupCallMenu(not_null<PeerData*> peer);
 	void showCallMenu();
 	void toggleInfoSection();
+	[[nodiscard]] ChannelData *recentActionsChannel() const;
+	void openRecentActions();
 
 	[[nodiscard]] bool createMenu(
 		not_null<Ui::IconButton*> button,
@@ -257,6 +260,7 @@ private:
 	object_ptr<Ui::IconButton> _call;
 	object_ptr<Ui::IconButton> _groupCall;
 	object_ptr<Ui::IconButton> _search;
+	object_ptr<Ui::IconButton> _recentActions;
 	object_ptr<Ui::IconButton> _infoToggle;
 	object_ptr<Ui::IconButton> _menuToggle;
 	base::unique_qptr<Ui::PopupMenu> _menu;

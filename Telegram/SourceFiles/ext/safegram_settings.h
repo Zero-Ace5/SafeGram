@@ -58,6 +58,9 @@ public:
 	[[nodiscard]] bool hideClutter() const;
 	void setHideClutter(bool value);
 
+	[[nodiscard]] bool recentActionsButton() const;
+	void setRecentActionsButton(bool value);
+
 	[[nodiscard]] int maxAccounts() const;
 	void setMaxAccounts(int count);
 
@@ -92,6 +95,7 @@ private:
 	std::atomic<bool> _showPeerMetadata = true;
 	std::atomic<bool> _compactBubbles = false;
 	std::atomic<bool> _hideClutter = false;
+	std::atomic<bool> _recentActionsButton = true;
 	std::atomic<int> _maxAccounts = 10;
 
 	rpl::event_stream<> _changes;

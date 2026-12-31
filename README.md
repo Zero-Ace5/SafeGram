@@ -34,6 +34,7 @@ All custom logic is isolated under [`Telegram/SourceFiles/ext/`](Telegram/Source
 - **Seconds in Timestamps** — shows `HH:mm:ss` / `h:mm:ss AP` on messages.
 - **Offline Peer Metadata** — displays Peer ID, DC ID, and approximate account registration date in profiles (computed locally, zero network calls).
 - **Hide Settings Clutter** — hides Premium/Stars/Gift/Business upsell blocks from the main Settings list.
+- **Recent Actions Header Button** — shows a direct **Recent actions** button between Search and Menu in groups/channels where you have admin access (toggleable in Settings).
 - **Local Account Slot Limit** — configurable between `3`, `6`, or `10` local accounts.
 - **Context Menu Extras** — *Jump to First Message*, *Copy Peer & Message ID*, *View Local Edit History*, *Bookmark Locally*, *Deleted Messages (This Chat)*, and per-chat Anti-Delete toggle.
 

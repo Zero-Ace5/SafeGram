@@ -90,6 +90,8 @@ void Settings::load() {
 	_showPeerMetadata.store(obj.value(u"showPeerMetadata"_q).toBool(true));
 	_compactBubbles.store(obj.value(u"compactBubbles"_q).toBool(false));
 	_hideClutter.store(obj.value(u"hideClutter"_q).toBool(false));
+	_recentActionsButton.store(
+		obj.value(u"recentActionsButton"_q).toBool(true));
 	_maxAccounts.store(std::clamp(
 		obj.value(u"maxAccounts"_q).toInt(10),
 		kMinAccounts,
@@ -119,6 +121,7 @@ void Settings::save() {
 		obj.insert(u"showPeerMetadata"_q, _showPeerMetadata.load());
 		obj.insert(u"compactBubbles"_q, _compactBubbles.load());
 		obj.insert(u"hideClutter"_q, _hideClutter.load());
+		obj.insert(u"recentActionsButton"_q, _recentActionsButton.load());
 		obj.insert(u"maxAccounts"_q, _maxAccounts.load());
 	}
 
@@ -308,6 +311,18 @@ bool Settings::hideClutter() const {
 void Settings::setHideClutter(bool value) {
 	ensureLoaded();
 	if (_hideClutter.exchange(value) != value) {
+		notifyChanged();
+	}
+}
+
+bool Settings::recentActionsButton() const {
+	ensureLoaded();
+	return _recentActionsButton.load();
+}
+
+void Settings::setRecentActionsButton(bool value) {
+	ensureLoaded();
+	if (_recentActionsButton.exchange(value) != value) {
 		notifyChanged();
 	}
 }
