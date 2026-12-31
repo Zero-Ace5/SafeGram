@@ -1951,6 +1951,7 @@ void Message::draw(QPainter &p, PaintContext context) const {
 		}
 	}
 
+	const auto paintBody = [&](QPainter &p) {
 	const auto roll = media ? media->bubbleRoll() : Media::BubbleRoll();
 	if (roll) {
 		p.save();
@@ -2330,6 +2331,37 @@ void Message::draw(QPainter &p, PaintContext context) const {
 
 	if (roll) {
 		p.restore();
+	}
+	};
+	const auto deletedOpacity = _bottomInfo.isDeleted()
+		? SafeGram::Settings::Instance().deletedOpacity()
+		: 100;
+	if (deletedOpacity < 100) {
+		const auto tx = qRound(gestureShift + selectionTranslation);
+		const auto bounds = QRect(0, 0, width(), height());
+		const auto clipRect = context.clip.isEmpty()
+			? bounds
+			: context.clip.intersected(bounds);
+		if (!clipRect.isEmpty()) {
+			const auto srcRect = clipRect.translated(-tx, 0);
+			const auto ratio = style::DevicePixelRatio();
+			auto layer = QImage(
+				srcRect.size() * ratio,
+				QImage::Format_ARGB32_Premultiplied);
+			layer.setDevicePixelRatio(ratio);
+			layer.fill(Qt::transparent);
+			{
+				auto q = QPainter(&layer);
+				q.translate(-srcRect.topLeft());
+				paintBody(q);
+			}
+			const auto o = ScopedPainterOpacity(
+				p,
+				p.opacity() * (deletedOpacity / 100.));
+			p.drawImage(srcRect.topLeft(), layer);
+		}
+	} else {
+		paintBody(p);
 	}
 
 	if (const auto reply = Get<Reply>()) {

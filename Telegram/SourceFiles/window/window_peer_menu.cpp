@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/window_peer_menu.h"
 
+#include "ext/safegram_settings.h"
+
 #include "api/api_blocked_peers.h"
 #include "api/api_chat_filters.h"
 #include "api/api_chat_participants.h"
@@ -126,6 +128,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/ui_utility.h"
 #include "ui/vertical_list.h"
 #include "wallet/wallet_panel.h"
+#include "window/notifications_manager.h"
 #include "window/window_columns.h"
 #include "window/window_controller.h"
 #include "window/window_peer_menu_contact.h"
@@ -143,6 +146,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_wallet.h"
 #include "styles/style_window.h" // st::windowMinWidth
 
+#include <QtCore/QDateTime>
 #include <QtWidgets/QApplication>
 
 namespace Window {
@@ -282,6 +286,97 @@ void PeerMenuAddMuteSubmenuAction(
 			},
 		});
 	}
+}
+
+void PeerMenuAddLocalMuteSubmenuAction(
+		not_null<Window::SessionController*> controller,
+		not_null<Data::Thread*> thread,
+		const PeerMenuCallback &addAction) {
+	const auto accountId = thread->session().userId().bare;
+	const auto peerId = thread->peer()->id.value;
+	const auto topicRootId = thread->topicRootId().bare;
+	const auto weak = base::make_weak(thread);
+	const auto weakController = base::make_weak(controller);
+	const auto &sg = SafeGram::Settings::Instance();
+	const auto exactUntil = sg.localMuteUntil(accountId, peerId, topicRootId);
+	const auto forumUntil = (!exactUntil && topicRootId != 0)
+		? sg.localMuteUntil(accountId, peerId, 0)
+		: std::nullopt;
+	const auto activeUntil = exactUntil ? exactUntil : forumUntil;
+
+	if (activeUntil.has_value()) {
+		const auto clearTopicId = exactUntil ? topicRootId : int64(0);
+		const auto suffix = [&] {
+			if (!*activeUntil) {
+				return u"Forever"_q;
+			}
+			const auto remaining = *activeUntil
+				- QDateTime::currentSecsSinceEpoch();
+			const auto tiny = Ui::FormatMuteForTiny(float64(remaining));
+			return tiny.isEmpty() ? u"<1m"_q : tiny;
+		}();
+		const auto label = exactUntil
+			? (u"Local Unmute\t"_q + suffix)
+			: (u"Local Unmute (Forum)\t"_q + suffix);
+		addAction(label, [=] {
+			SafeGram::Settings::Instance().clearLocalMute(
+				accountId,
+				peerId,
+				clearTopicId);
+			if (const auto ctrl = weakController.get()) {
+				ctrl->showToast(u"Local mute disabled for this chat."_q);
+			}
+		}, &st::menuIconUnmute);
+		return;
+	}
+
+	const auto applyLocalMute = [=](
+			int64 durationSeconds,
+			const QString &label) {
+		const auto until = (durationSeconds > 0)
+			? (QDateTime::currentSecsSinceEpoch() + durationSeconds)
+			: int64(0);
+		SafeGram::Settings::Instance().setLocalMute(
+			accountId,
+			peerId,
+			topicRootId,
+			until);
+		if (const auto strong = weak.get()) {
+			if (const auto topic = strong->asTopic()) {
+				Core::App().notifications().clearFromTopic(topic);
+			} else if (const auto history = strong->asHistory()) {
+				Core::App().notifications().clearFromHistory(history);
+			}
+		}
+		if (const auto ctrl = weakController.get()) {
+			ctrl->showToast(
+				u"Locally muted %1 (this device only)."_q.arg(label));
+		}
+	};
+
+	addAction(PeerMenuCallback::Args{
+		.text = u"Local Mute"_q,
+		.handler = nullptr,
+		.icon = &st::menuIconMute,
+		.fillSubmenu = [=](not_null<Ui::PopupMenu*> menu) {
+			menu->addAction(
+				u"Mute for 1 hour"_q,
+				[=] { applyLocalMute(3600, u"for 1 hour"_q); },
+				&st::menuIconMuteFor);
+			menu->addAction(
+				u"Mute for 8 hours"_q,
+				[=] { applyLocalMute(8 * 3600, u"for 8 hours"_q); },
+				&st::menuIconMuteFor);
+			menu->addAction(
+				u"Mute for 1 day"_q,
+				[=] { applyLocalMute(24 * 3600, u"for 1 day"_q); },
+				&st::menuIconMuteFor);
+			menu->addAction(
+				u"Mute forever"_q,
+				[=] { applyLocalMute(0, u"forever"_q); },
+				&st::menuIconMute);
+		},
+	});
 }
 
 class Filler {
@@ -599,12 +694,21 @@ void Filler::addTogglePin() {
 void Filler::addToggleMuteSubmenu(bool addSeparator) {
 	if (!_thread
 		|| _thread->peer()->isSelf()
-		|| _thread->asSublist()
-		|| (_thread->asHistory() && _thread->asHistory()->isForum())) {
+		|| _thread->asSublist()) {
 		return;
 	}
-	PeerMenuAddMuteSubmenuAction(_controller, _thread, _addAction);
-	if (addSeparator) {
+	const auto isForum = _thread->asHistory()
+		&& _thread->asHistory()->isForum();
+	auto added = false;
+	if (!isForum) {
+		PeerMenuAddMuteSubmenuAction(_controller, _thread, _addAction);
+		added = true;
+	}
+	if (SafeGram::Settings::Instance().localMuteEnabled()) {
+		PeerMenuAddLocalMuteSubmenuAction(_controller, _thread, _addAction);
+		added = true;
+	}
+	if (added && addSeparator) {
 		_addAction(PeerMenuCallback::Args{ .isSeparator = true });
 	}
 }
@@ -2062,6 +2166,13 @@ void Filler::fillProfileActions() {
 
 void Filler::fillRepliesActions() {
 	if (_topic) {
+		if (SafeGram::Settings::Instance().localMuteEnabled()) {
+			PeerMenuAddLocalMuteSubmenuAction(
+				_controller,
+				_topic,
+				_addAction);
+			_addAction(PeerMenuCallback::Args{ .isSeparator = true });
+		}
 		addInfo();
 		addManageTopic();
 	}

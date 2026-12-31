@@ -4,8 +4,6 @@ on:
   push:
     branches:
       - safegram
-    tags:
-      - 'safegram-v*'
     paths-ignore:
       - 'docs/**'
       - '**.md'
@@ -30,9 +28,9 @@ on:
         description: 'Publish built portable zip as a GitHub Release'
         type: boolean
         required: false
-        default: false
+        default: true
       release_tag:
-        description: 'Release tag (e.g. safegram-v7.5.4-1; required if publish_release=true)'
+        description: 'Optional release tag override (empty = auto-increment safegram-vX.Y.Z-N)'
         type: string
         required: false
         default: ''
@@ -503,19 +501,49 @@ jobs:
           retention-days: 14
 
       - name: Publish GitHub Release
-        if: ${{ startsWith(github.ref, 'refs/tags/safegram-v') || inputs.publish_release == true }}
+        if: ${{ github.event_name == 'push' || inputs.publish_release == true }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           INPUT_TAG: ${{ inputs.release_tag }}
           REF_NAME: ${{ inputs.build_ref || github.ref }}
         run: |
-          $tag = if ($env:REF_NAME -like 'refs/tags/*') {
-            $env:REF_NAME -replace '^refs/tags/', ''
-          } elseif (-not [string]::IsNullOrWhiteSpace($env:INPUT_TAG)) {
-            $env:INPUT_TAG
+          if (-not [string]::IsNullOrWhiteSpace($env:INPUT_TAG)) {
+            $tag = $env:INPUT_TAG
+          } elseif ($env:REF_NAME -like 'refs/tags/*') {
+            $tag = $env:REF_NAME -replace '^refs/tags/', ''
           } else {
-            $env:REF_NAME
+            $verFile = Join-Path $env:TBUILD "$env:REPO_NAME\Telegram\build\version"
+            $verLine = Get-Content $verFile | Where-Object { $_ -match '^AppVersionStrSmall\s+(\S+)' } | Select-Object -First 1
+            if (-not ($verLine -match '^AppVersionStrSmall\s+(\S+)')) {
+              Write-Error "Could not parse AppVersionStrSmall from $verFile"
+              exit 1
+            }
+            $prefix = "safegram-v$($Matches[1])-"
+            $rawTags = gh api --paginate "repos/$env:GITHUB_REPOSITORY/git/matching-refs/tags/$prefix" --jq '.[].ref'
+            if ($LASTEXITCODE -ne 0) {
+              Write-Error "Failed to query existing tags from GitHub API."
+              exit $LASTEXITCODE
+            }
+            $rawReleases = gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases" --jq '.[].tag_name'
+            if ($LASTEXITCODE -ne 0) {
+              Write-Error "Failed to query existing releases from GitHub API."
+              exit $LASTEXITCODE
+            }
+            $candidates = @()
+            if ($rawTags) { $candidates += ($rawTags -split "`r?`n") }
+            if ($rawReleases) { $candidates += ($rawReleases -split "`r?`n") }
+            $maxNum = 0
+            $pattern = '^(?:refs/tags/)?' + [regex]::Escape($prefix) + '(\d+)$'
+            foreach ($entry in $candidates) {
+              if ($entry -match $pattern) {
+                $n = [int]$Matches[1]
+                if ($n -gt $maxNum) { $maxNum = $n }
+              }
+            }
+            $tag = "$prefix$($maxNum + 1)"
+            Write-Host "Auto-selected release tag: $tag"
           }
           if ($tag -notmatch '^safegram-v[0-9A-Za-z._-]+$') {
             Write-Error "Invalid release tag '$tag'."
@@ -540,12 +568,20 @@ jobs:
           $notesFile = Join-Path $env:RUNNER_TEMP "release-notes.md"
           $notes | Set-Content -Path $notesFile -Encoding utf8
 
-          gh release view $tag 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag $zipPath $sumsPath --clobber
+          $prevEap = $ErrorActionPreference
+          $ErrorActionPreference = 'Continue'
+          gh release view $tag -R $env:GITHUB_REPOSITORY *> $null
+          $releaseExists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = $prevEap
+          if ($releaseExists) {
+            gh release upload $tag $zipPath $sumsPath -R $env:GITHUB_REPOSITORY --clobber
           } else {
             gh release create $tag $zipPath $sumsPath `
+              -R $env:GITHUB_REPOSITORY `
               --target $env:BUILD_SHA `
               --title "SafeGram $tag" `
               --notes-file $notesFile
+          }
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
           }

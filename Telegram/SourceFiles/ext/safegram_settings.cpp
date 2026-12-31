@@ -6,9 +6,11 @@ Licensed under GNU GPL v3.
 
 #include "settings.h"
 
+#include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QSaveFile>
@@ -20,6 +22,21 @@ namespace {
 
 constexpr auto kMinAccounts = 3;
 constexpr auto kMaxAccounts = 10;
+constexpr auto kMinDeletedOpacity = 25;
+constexpr auto kMaxDeletedOpacity = 100;
+constexpr auto kMaxDeletedLabelLength = 32;
+
+[[nodiscard]] QString NormalizeDeletedLabel(const QString &label) {
+	return label.trimmed().left(kMaxDeletedLabelLength);
+}
+
+[[nodiscard]] int64 CurrentEpochSecs() {
+	return QDateTime::currentSecsSinceEpoch();
+}
+
+[[nodiscard]] bool LocalMuteActive(int64 until, int64 now) {
+	return !until || (until > now);
+}
 
 [[nodiscard]] int NormalizeRetentionDays(int days) {
 	if (days <= 0) {
@@ -96,6 +113,38 @@ void Settings::load() {
 		obj.value(u"maxAccounts"_q).toInt(10),
 		kMinAccounts,
 		kMaxAccounts));
+	_deletedOpacity.store(std::clamp(
+		obj.value(u"deletedOpacity"_q).toInt(100),
+		kMinDeletedOpacity,
+		kMaxDeletedOpacity));
+	const auto label = obj.value(u"deletedLabel"_q);
+	if (label.isString()) {
+		_deletedLabel = NormalizeDeletedLabel(label.toString());
+	}
+	_localMuteEnabled.store(obj.value(u"localMuteEnabled"_q).toBool(false));
+	_muteBots.store(obj.value(u"muteBots"_q).toBool(false));
+
+	_localMutes.clear();
+	const auto now = CurrentEpochSecs();
+	for (const auto &value : obj.value(u"localMutes"_q).toArray()) {
+		const auto entry = value.toObject();
+		auto accountOk = false;
+		auto peerOk = false;
+		const auto accountId = entry.value(u"account"_q).toString()
+			.toULongLong(&accountOk);
+		const auto peerId = entry.value(u"peer"_q).toString()
+			.toULongLong(&peerOk);
+		const auto topicRootId = int64(entry.value(u"topic"_q).toInteger(0));
+		const auto until = int64(entry.value(u"until"_q).toInteger(-1));
+		if (accountOk
+			&& peerOk
+			&& peerId
+			&& topicRootId >= 0
+			&& until >= 0
+			&& LocalMuteActive(until, now)) {
+			_localMutes[LocalMuteKey{ accountId, peerId, topicRootId }] = until;
+		}
+	}
 }
 
 void Settings::save() {
@@ -123,6 +172,27 @@ void Settings::save() {
 		obj.insert(u"hideClutter"_q, _hideClutter.load());
 		obj.insert(u"recentActionsButton"_q, _recentActionsButton.load());
 		obj.insert(u"maxAccounts"_q, _maxAccounts.load());
+		obj.insert(u"deletedOpacity"_q, _deletedOpacity.load());
+		obj.insert(u"deletedLabel"_q, _deletedLabel);
+		obj.insert(u"localMuteEnabled"_q, _localMuteEnabled.load());
+		obj.insert(u"muteBots"_q, _muteBots.load());
+
+		const auto now = CurrentEpochSecs();
+		auto mutes = QJsonArray();
+		for (const auto &[key, until] : _localMutes) {
+			if (!LocalMuteActive(until, now)) {
+				continue;
+			}
+			auto entry = QJsonObject();
+			entry.insert(u"account"_q, QString::number(key.accountId));
+			entry.insert(u"peer"_q, QString::number(key.peerId));
+			if (key.topicRootId != 0) {
+				entry.insert(u"topic"_q, qint64(key.topicRootId));
+			}
+			entry.insert(u"until"_q, qint64(until));
+			mutes.append(entry);
+		}
+		obj.insert(u"localMutes"_q, mutes);
 	}
 
 	const auto dir = QFileInfo(path).absolutePath();
@@ -336,6 +406,163 @@ void Settings::setMaxAccounts(int count) {
 	ensureLoaded();
 	const auto clamped = std::clamp(count, kMinAccounts, kMaxAccounts);
 	if (_maxAccounts.exchange(clamped) != clamped) {
+		notifyChanged();
+	}
+}
+
+int Settings::deletedOpacity() const {
+	ensureLoaded();
+	return _deletedOpacity.load();
+}
+
+void Settings::setDeletedOpacity(int percent) {
+	ensureLoaded();
+	const auto clamped = std::clamp(
+		percent,
+		kMinDeletedOpacity,
+		kMaxDeletedOpacity);
+	if (_deletedOpacity.exchange(clamped) != clamped) {
+		notifyChanged();
+	}
+}
+
+QString Settings::deletedLabel() const {
+	ensureLoaded();
+	std::lock_guard<std::mutex> lock(_mutex);
+	return _deletedLabel;
+}
+
+void Settings::setDeletedLabel(const QString &label) {
+	ensureLoaded();
+	const auto normalized = NormalizeDeletedLabel(label);
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		if (_deletedLabel == normalized) {
+			return;
+		}
+		_deletedLabel = normalized;
+	}
+	notifyChanged();
+}
+
+bool Settings::localMuteEnabled() const {
+	ensureLoaded();
+	return _localMuteEnabled.load();
+}
+
+void Settings::setLocalMuteEnabled(bool value) {
+	ensureLoaded();
+	if (_localMuteEnabled.exchange(value) != value) {
+		notifyChanged();
+	}
+}
+
+std::optional<int64> Settings::localMuteUntil(
+		uint64 accountId,
+		uint64 peerId,
+		int64 topicRootId) const {
+	ensureLoaded();
+	const auto now = CurrentEpochSecs();
+	std::lock_guard<std::mutex> lock(_mutex);
+	const auto i = _localMutes.find(
+		LocalMuteKey{ accountId, peerId, topicRootId });
+	if (i == _localMutes.end() || !LocalMuteActive(i->second, now)) {
+		return std::nullopt;
+	}
+	return i->second;
+}
+
+bool Settings::isLocallyMuted(
+		uint64 accountId,
+		uint64 peerId,
+		int64 topicRootId) const {
+	if (!localMuteEnabled()) {
+		return false;
+	}
+	if (localMuteUntil(accountId, peerId, topicRootId).has_value()) {
+		return true;
+	}
+	return (topicRootId != 0)
+		&& localMuteUntil(accountId, peerId, 0).has_value();
+}
+
+void Settings::setLocalMute(
+		uint64 accountId,
+		uint64 peerId,
+		int64 topicRootId,
+		int64 until) {
+	ensureLoaded();
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		_localMutes[LocalMuteKey{ accountId, peerId, topicRootId }]
+			= std::max(until, int64(0));
+	}
+	notifyChanged();
+}
+
+void Settings::clearLocalMute(
+		uint64 accountId,
+		uint64 peerId,
+		int64 topicRootId) {
+	ensureLoaded();
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		if (!_localMutes.erase(
+				LocalMuteKey{ accountId, peerId, topicRootId })) {
+			return;
+		}
+	}
+	notifyChanged();
+}
+
+std::vector<LocalMuteEntry> Settings::activeLocalMutes(
+		uint64 accountId) const {
+	ensureLoaded();
+	const auto now = CurrentEpochSecs();
+	std::vector<LocalMuteEntry> result;
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		for (const auto &[key, until] : _localMutes) {
+			if (key.accountId == accountId && LocalMuteActive(until, now)) {
+				result.push_back({
+					.accountId = key.accountId,
+					.peerId = key.peerId,
+					.topicRootId = key.topicRootId,
+					.until = until,
+				});
+			}
+		}
+	}
+	return result;
+}
+
+void Settings::clearAllLocalMutes(uint64 accountId) {
+	ensureLoaded();
+	auto removed = false;
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		for (auto i = _localMutes.begin(); i != _localMutes.end();) {
+			if (i->first.accountId == accountId) {
+				i = _localMutes.erase(i);
+				removed = true;
+			} else {
+				++i;
+			}
+		}
+	}
+	if (removed) {
+		notifyChanged();
+	}
+}
+
+bool Settings::muteBots() const {
+	ensureLoaded();
+	return _muteBots.load();
+}
+
+void Settings::setMuteBots(bool value) {
+	ensureLoaded();
+	if (_muteBots.exchange(value) != value) {
 		notifyChanged();
 	}
 }

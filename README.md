@@ -15,7 +15,7 @@ All custom logic is isolated under [`Telegram/SourceFiles/ext/`](Telegram/Source
 
 ### Ad Block & Encrypted Local Archive
 - **Client-Side Ad Block** — hides sponsored messages in channels, bots, and peer search purely in the UI (no Premium spoofing, no fake view events).
-- **Local Anti-Delete** — passively keeps deleted incoming messages (optionally your own too) and marks them with a `[Deleted]` timestamp prefix instead of removing them from view.
+- **Local Anti-Delete** — passively keeps deleted incoming messages (optionally your own too), with configurable opacity (`100%`–`25%`) and custom deleted label prefix (default `[Deleted]`, or empty to hide).
 - **Local Edit History** — saves previous text versions before edits; right-click any edited message → **View Local Edit History** (with **Copy All**).
 - **Local Message Bookmarks** — right-click any message → **Bookmark Locally** with an optional private note and jump-to-message browser.
 - **Per-Chat Opt-Out** — exclude any sensitive chat from local anti-delete & edit capture right from the message context menu.
@@ -24,6 +24,8 @@ All custom logic is isolated under [`Telegram/SourceFiles/ext/`](Telegram/Source
 
 ### Privacy & Safety Guards
 - **Streamer Mode** — hides notification sender names/previews and spoilers phone numbers during screen sharing.
+- **Local Mute (This Device Only)** — optional per-chat/topic local mute menu (`1 hour`, `8 hours`, `1 day`, or `forever`) that suppresses notifications locally without syncing mute state to Telegram servers or other devices.
+- **Mute All Bot Notifications** — optional toggle to suppress notifications from all bots (private bot chats and bot messages in groups).
 - **Hide Phone Number** — masks your phone number in Settings and Profile headers (on by default).
 - **Confirm Before Outgoing Calls** — confirmation prompt before starting voice or video calls.
 
@@ -77,11 +79,10 @@ Builds are fully automated on `windows-latest` via [`.github/workflows/safegram-
 3. Obtain your own `api_id` and `api_hash` from [my.telegram.org/apps](https://my.telegram.org/apps) and store them as repository **Secrets**:
    - `TDESKTOP_API_ID`
    - `TDESKTOP_API_HASH`
-4. Push to `safegram` to build an artifact, or push a `safegram-v*` tag to auto-publish a GitHub Release:
+4. Push to `safegram` to build and auto-publish a GitHub Release (auto-increments `safegram-vX.Y.Z-N` from `Telegram/build/version`, single workflow run):
 
 ```powershell
-git tag safegram-v7.5.4-1
-git push origin safegram-v7.5.4-1
+git push
 ```
 
 > **Note:** Editing Markdown files (`*.md`) does not trigger a CI rebuild (`paths-ignore`).

@@ -5,9 +5,28 @@ Licensed under GNU GPL v3.
 #pragma once
 
 #include <atomic>
+#include <compare>
+#include <map>
 #include <mutex>
+#include <optional>
+#include <vector>
 
 namespace SafeGram {
+
+struct LocalMuteKey {
+	uint64 accountId = 0;
+	uint64 peerId = 0;
+	int64 topicRootId = 0;
+
+	auto operator<=>(const LocalMuteKey &) const = default;
+};
+
+struct LocalMuteEntry {
+	uint64 accountId = 0;
+	uint64 peerId = 0;
+	int64 topicRootId = 0;
+	int64 until = 0;
+};
 
 class Settings final {
 public:
@@ -64,6 +83,39 @@ public:
 	[[nodiscard]] int maxAccounts() const;
 	void setMaxAccounts(int count);
 
+	[[nodiscard]] int deletedOpacity() const;
+	void setDeletedOpacity(int percent);
+
+	[[nodiscard]] QString deletedLabel() const;
+	void setDeletedLabel(const QString &label);
+
+	[[nodiscard]] bool localMuteEnabled() const;
+	void setLocalMuteEnabled(bool value);
+
+	[[nodiscard]] std::optional<int64> localMuteUntil(
+		uint64 accountId,
+		uint64 peerId,
+		int64 topicRootId = 0) const;
+	[[nodiscard]] bool isLocallyMuted(
+		uint64 accountId,
+		uint64 peerId,
+		int64 topicRootId = 0) const;
+	void setLocalMute(
+		uint64 accountId,
+		uint64 peerId,
+		int64 topicRootId,
+		int64 until);
+	void clearLocalMute(
+		uint64 accountId,
+		uint64 peerId,
+		int64 topicRootId = 0);
+	[[nodiscard]] std::vector<LocalMuteEntry> activeLocalMutes(
+		uint64 accountId) const;
+	void clearAllLocalMutes(uint64 accountId);
+
+	[[nodiscard]] bool muteBots() const;
+	void setMuteBots(bool value);
+
 	[[nodiscard]] rpl::producer<> changes() const;
 	[[nodiscard]] rpl::producer<bool> adBlockValue() const;
 	[[nodiscard]] rpl::producer<bool> streamerModeValue() const;
@@ -97,6 +149,11 @@ private:
 	std::atomic<bool> _hideClutter = false;
 	std::atomic<bool> _recentActionsButton = true;
 	std::atomic<int> _maxAccounts = 10;
+	std::atomic<int> _deletedOpacity = 100;
+	std::atomic<bool> _localMuteEnabled = false;
+	std::atomic<bool> _muteBots = false;
+	QString _deletedLabel = u"[Deleted]"_q;
+	std::map<LocalMuteKey, int64> _localMutes;
 
 	rpl::event_stream<> _changes;
 };

@@ -162,9 +162,34 @@ base::options::toggle HideReplyButtonOption({
 	return {};
 }
 
+[[nodiscard]] bool IsSuppressedBySafeGram(
+		not_null<Data::Thread*> thread,
+		HistoryItem *item,
+		PeerData *notifyBy) {
+	const auto &sg = SafeGram::Settings::Instance();
+	const auto accountId = thread->session().userId().bare;
+	if (sg.isLocallyMuted(
+			accountId,
+			thread->peer()->id.value,
+			thread->topicRootId().bare)) {
+		return true;
+	}
+	if (sg.muteBots()) {
+		if (thread->peer()->isBot()
+			|| (item && item->from()->isBot())
+			|| (notifyBy && notifyBy->isBot())) {
+			return true;
+		}
+	}
+	return false;
+}
+
 [[nodiscard]] std::optional<DocumentId> MaybeSoundFor(
 		not_null<Data::Thread*> thread,
 		PeerData *from) {
+	if (IsSuppressedBySafeGram(thread, nullptr, from)) {
+		return std::nullopt;
+	}
 	const auto notifySettings = &thread->owner().notifySettings();
 	const auto threadUnknown = notifySettings->muteUnknown(thread);
 	const auto threadAlert = !threadUnknown
@@ -388,6 +413,9 @@ System::SkipState System::computeSkipState(
 		? item->specialNotificationPeer()
 		: notification.reactionOrVoteSender;
 	if (Core::Quitting() || !allowsNotifications(&thread->session())) {
+		return { SkipState::Skip };
+	}
+	if (IsSuppressedBySafeGram(thread, item, notifyBy)) {
 		return { SkipState::Skip };
 	}
 
@@ -867,15 +895,21 @@ void System::showGrouped() {
 		if (lastItem && allowsNotifications(session)) {
 			_waitForAllGroupedTimer.cancel();
 			const auto thread = lastItem->maybeNotificationThread();
-			// A summary of several forwards may span threads, so skip it.
-			if (thread && _lastForwardedCount < 2) {
-				rememberShownIncoming(thread, lastItem);
+			if (!thread
+				|| !IsSuppressedBySafeGram(
+					thread,
+					lastItem,
+					lastItem->specialNotificationPeer())) {
+				// A summary of several forwards may span threads, so skip it.
+				if (thread && _lastForwardedCount < 2) {
+					rememberShownIncoming(thread, lastItem);
+				}
+				_manager->showNotification({
+					.item = lastItem,
+					.forwardedCount = _lastForwardedCount,
+					.soundId = _lastSoundId,
+				});
 			}
-			_manager->showNotification({
-				.item = lastItem,
-				.forwardedCount = _lastForwardedCount,
-				.soundId = _lastSoundId,
-			});
 		}
 	}
 	_lastForwardedCount = 0;
@@ -1035,7 +1069,8 @@ void System::showNext() {
 			break;
 		}
 		const auto notifyItem = notify->item;
-		const auto notifySilent = computeSkipState(*notify).silent;
+		const auto notifySkip = computeSkipState(*notify);
+		const auto notifySilent = notifySkip.silent;
 		const auto messageType = (notify->type
 			== Data::ItemNotificationType::Message);
 		const auto isForwarded = messageType
@@ -1111,6 +1146,7 @@ void System::showNext() {
 			}
 		}
 
+		if (notifySkip.value != SkipState::Skip) {
 		if (!_lastHistoryItemId && groupedItem) {
 			_lastHistorySessionId = groupedItem->history()->session().uniqueId();
 			_lastHistoryItemId = groupedItem->fullId();
@@ -1175,6 +1211,7 @@ void System::showNext() {
 						: MaybeSoundFor(notifyThread, soundFrom)),
 				});
 			}
+		}
 		}
 
 		if (!thread->hasNotification()) {

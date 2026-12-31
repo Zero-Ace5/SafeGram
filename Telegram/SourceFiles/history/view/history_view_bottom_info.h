@@ -79,6 +79,9 @@ public:
 		not_null<const Message*> view,
 		QPoint position) const;
 	[[nodiscard]] bool isSignedAuthorElided() const;
+	[[nodiscard]] bool isDeleted() const {
+		return bool(_data.flags & Data::Flag::Deleted);
+	}
 
 	void paint(
 		QPainter &p,

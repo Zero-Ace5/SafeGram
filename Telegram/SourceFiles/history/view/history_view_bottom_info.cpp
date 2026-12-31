@@ -521,9 +521,13 @@ void BottomInfo::layoutDateText() {
 	const auto editedPrimary = !updated
 		&& (_data.flags & Data::Flag::EditedPrimary)
 		&& !(_data.flags & Data::Flag::ForwardedDate);
-	const auto deletedPrefix = (_data.flags & Data::Flag::Deleted)
-		? u"[Deleted] "_q
-		: QString();
+	const auto deletedPrefix = [&] {
+		if (!(_data.flags & Data::Flag::Deleted)) {
+			return QString();
+		}
+		const auto label = SafeGram::Settings::Instance().deletedLabel();
+		return label.isEmpty() ? QString() : (label + ' ');
+	}();
 	const auto edited = deletedPrefix + (editedPrimary
 		? QString()
 		: updated
