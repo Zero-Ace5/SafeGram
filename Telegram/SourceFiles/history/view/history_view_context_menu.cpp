@@ -7,8 +7,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_context_menu.h"
 
+#include "ext/safegram_ai.h"
 #include "ext/safegram_archive.h"
+#include "ext/safegram_media.h"
 #include "ext/safegram_metadata.h"
+#include "ext/safegram_settings.h"
 #include "ext/safegram_ui.h"
 
 #include <QtGui/QClipboard>
@@ -73,6 +76,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "history/history_item.h"
 #include "history/history_item_components.h"
+#include "history/history_item_reply_markup.h"
 #include "history/history_item_helpers.h"
 #include "history/history_item_text.h"
 #include "info/statistics/info_statistics_widget.h"
@@ -2122,6 +2126,118 @@ void FillContextMenuItems(
 					: u"This chat is now excluded from Local Anti-Delete."_q);
 			},
 			&st::menuIconLock);
+
+		const auto &sg = SafeGram::Settings::Instance();
+		if (sg.forwardProEnabled() && item->allowsForward()) {
+			result->addAction(
+				u"Forward Without Quote"_q,
+				[=] {
+					if (const auto live = owner->message(itemId)) {
+						Window::ShowForwardMessagesBox(
+							controller,
+							Data::ForwardDraft{
+								.ids = owner->itemOrItsGroup(live),
+								.options = Data::ForwardOptions::NoSenderNames,
+							});
+					}
+				},
+				&st::menuIconForward);
+			result->addAction(
+				u"Quick Forward to Saved Messages"_q,
+				[=] {
+					if (const auto live = owner->message(itemId)) {
+						const auto saved = owner->history(
+							live->history()->session().user());
+						auto resolved = Data::ResolvedForwardDraft{
+							.items = owner->idsToItems(
+								owner->itemOrItsGroup(live)),
+							.options = Data::ForwardOptions::PreserveInfo,
+						};
+						live->history()->session().api().forwardMessages(
+							std::move(resolved),
+							Api::SendAction(saved),
+							[=] {
+								controller->showToast(
+									u"Forwarded to Saved Messages."_q);
+							});
+					}
+				},
+				&st::menuIconFave);
+		}
+		if (sg.messageShotEnabled()) {
+			result->addAction(
+				u"Save Message Shot"_q,
+				[=] {
+					if (const auto live = owner->message(itemId)) {
+						SafeGram::ShowMessageShotBox(controller, live);
+					}
+				},
+				&st::menuIconPhoto);
+		}
+		if (sg.customTranslatorEnabled()
+			&& !item->originalText().text.trimmed().isEmpty()) {
+			const auto sourceText = item->originalText().text;
+			result->addAction(
+				u"SafeGram Translate"_q,
+				[=] {
+					SafeGram::ShowTranslateMessageBox(controller, sourceText);
+				},
+				&st::menuIconTranslate);
+		}
+		if (const auto media = item->media()) {
+			if (const auto doc = media->document()) {
+				const auto localPath = doc->filepath(true);
+				if (sg.byokTranscriptionEnabled()
+					&& (doc->isVoiceMessage()
+						|| doc->isAudioFile()
+						|| doc->isVideoMessage())) {
+					result->addAction(
+						u"Transcribe (BYOK / Local Whisper)"_q,
+						[=] {
+							SafeGram::ShowByokTranscribeBox(controller, localPath);
+						},
+						&st::menuIconChatBubble);
+				}
+				if (!sg.externalVideoPlayer().isEmpty()
+					&& (doc->isVideoFile() || doc->isAnimation())
+					&& !localPath.isEmpty()) {
+					result->addAction(
+						u"Open in External Player"_q,
+						[=] {
+							if (!SafeGram::LaunchExternalVideoPlayer(localPath)) {
+								controller->showToast(
+									u"Could not launch external video player."_q);
+							}
+						},
+						&st::menuIconShowInChat);
+				}
+			}
+		}
+		if (sg.developerPowerTools()) {
+			if (const auto markup = item->Get<HistoryMessageReplyMarkup>()) {
+				QStringList callbacks;
+				for (const auto &row : markup->data.rows) {
+					for (const auto &btn : row) {
+						if (!btn.data.isEmpty()) {
+							callbacks.push_back(
+								btn.text + u": "_q + QString::fromUtf8(btn.data));
+						}
+					}
+				}
+				if (!callbacks.isEmpty()) {
+					const auto joined = callbacks.join('\n');
+					result->addAction(
+						u"Copy Bot Callback Data"_q,
+						[=] {
+							if (const auto cb = QGuiApplication::clipboard()) {
+								cb->setText(joined);
+							}
+							controller->showToast(u"Bot callback data copied."_q);
+						},
+						&st::menuIconCopy);
+				}
+			}
+		}
 	}
 
 	const auto wasAmount = result->items().size();

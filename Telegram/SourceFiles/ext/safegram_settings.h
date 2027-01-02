@@ -68,6 +68,112 @@ public:
 	[[nodiscard]] bool minimalLogging() const;
 	void setMinimalLogging(bool value);
 
+	// --- Batch 2 & 3 opt-in settings (all OFF / neutral by default) ---
+	[[nodiscard]] bool stripUrlTrackers() const;
+	void setStripUrlTrackers(bool value);
+
+	[[nodiscard]] bool phishingLinkWarning() const;
+	void setPhishingLinkWarning(bool value);
+
+	[[nodiscard]] bool pasteSecretWarning() const;
+	void setPasteSecretWarning(bool value);
+
+	[[nodiscard]] bool stripUploadMetadata() const;
+	void setStripUploadMetadata(bool value);
+
+	[[nodiscard]] bool anonymousFilenames() const;
+	void setAnonymousFilenames(bool value);
+
+	[[nodiscard]] bool forceRelayCalls() const;
+	void setForceRelayCalls(bool value);
+
+	[[nodiscard]] bool confirmBeforeSendMedia() const;
+	void setConfirmBeforeSendMedia(bool value);
+
+	[[nodiscard]] bool hiddenChatsVaultEnabled() const;
+	void setHiddenChatsVaultEnabled(bool value);
+
+	[[nodiscard]] bool regexFiltersEnabled() const;
+	void setRegexFiltersEnabled(bool value);
+
+	[[nodiscard]] bool zalgoFilter() const;
+	void setZalgoFilter(bool value);
+
+	[[nodiscard]] bool hideBlockedInGroups() const;
+	void setHideBlockedInGroups(bool value);
+
+	[[nodiscard]] bool autoMuteOnJoin() const;
+	void setAutoMuteOnJoin(bool value);
+
+	[[nodiscard]] bool adminPowerTools() const;
+	void setAdminPowerTools(bool value);
+
+	[[nodiscard]] bool forwardProEnabled() const;
+	void setForwardProEnabled(bool value);
+
+	[[nodiscard]] bool deleteForEveryoneDefault() const;
+	void setDeleteForEveryoneDefault(bool value);
+
+	[[nodiscard]] bool autoScheduleSlowMode() const;
+	void setAutoScheduleSlowMode(bool value);
+
+	[[nodiscard]] bool localChatAliases() const;
+	void setLocalChatAliases(bool value);
+
+	[[nodiscard]] bool localPinsEnabled() const;
+	void setLocalPinsEnabled(bool value);
+
+	[[nodiscard]] bool developerPowerTools() const;
+	void setDeveloperPowerTools(bool value);
+
+	[[nodiscard]] bool sendPhotosUncompressed() const;
+	void setSendPhotosUncompressed(bool value);
+
+	[[nodiscard]] bool highQualityPhotos() const;
+	void setHighQualityPhotos(bool value);
+
+	[[nodiscard]] bool messageShotEnabled() const;
+	void setMessageShotEnabled(bool value);
+
+	[[nodiscard]] bool wideBubbles() const;
+	void setWideBubbles(bool value);
+
+	[[nodiscard]] int winBackdropMode() const; // 0=Off, 1=Mica, 2=Acrylic
+	void setWinBackdropMode(int mode);
+
+	[[nodiscard]] QString externalVideoPlayer() const;
+	void setExternalVideoPlayer(const QString &path);
+
+	[[nodiscard]] bool customTranslatorEnabled() const;
+	void setCustomTranslatorEnabled(bool value);
+
+	[[nodiscard]] int translatorProvider() const; // 0=Google,1=Lingva,2=DeepLX,3=OpenAI
+	void setTranslatorProvider(int provider);
+
+	[[nodiscard]] QString translatorTargetLang() const;
+	void setTranslatorTargetLang(const QString &lang);
+
+	[[nodiscard]] QString translatorEndpoint() const;
+	void setTranslatorEndpoint(const QString &url);
+
+	[[nodiscard]] bool byokTranscriptionEnabled() const;
+	void setByokTranscriptionEnabled(bool value);
+
+	[[nodiscard]] bool byokSummarizerEnabled() const;
+	void setByokSummarizerEnabled(bool value);
+
+	[[nodiscard]] QString byokEndpoint() const;
+	void setByokEndpoint(const QString &url);
+
+	[[nodiscard]] QString byokModel() const;
+	void setByokModel(const QString &model);
+
+	[[nodiscard]] QString byokWhisperEndpoint() const;
+	void setByokWhisperEndpoint(const QString &url);
+
+	[[nodiscard]] QString byokWhisperModel() const;
+	void setByokWhisperModel(const QString &model);
+
 	[[nodiscard]] QByteArray exportToJson() const;
 	[[nodiscard]] bool importFromJson(const QByteArray &data);
 
@@ -177,7 +283,42 @@ private:
 	std::atomic<bool> _editHistoryDiffs = false;
 	std::atomic<bool> _checkSafeGramUpdates = false;
 	std::atomic<bool> _minimalLogging = false;
+	std::atomic<bool> _stripUrlTrackers = false;
+	std::atomic<bool> _phishingLinkWarning = false;
+	std::atomic<bool> _pasteSecretWarning = false;
+	std::atomic<bool> _stripUploadMetadata = false;
+	std::atomic<bool> _anonymousFilenames = false;
+	std::atomic<bool> _forceRelayCalls = false;
+	std::atomic<bool> _confirmBeforeSendMedia = false;
+	std::atomic<bool> _hiddenChatsVaultEnabled = false;
+	std::atomic<bool> _regexFiltersEnabled = false;
+	std::atomic<bool> _zalgoFilter = false;
+	std::atomic<bool> _hideBlockedInGroups = false;
+	std::atomic<bool> _autoMuteOnJoin = false;
+	std::atomic<bool> _adminPowerTools = false;
+	std::atomic<bool> _forwardProEnabled = false;
+	std::atomic<bool> _deleteForEveryoneDefault = false;
+	std::atomic<bool> _autoScheduleSlowMode = false;
+	std::atomic<bool> _localChatAliases = false;
+	std::atomic<bool> _localPinsEnabled = false;
+	std::atomic<bool> _developerPowerTools = false;
+	std::atomic<bool> _sendPhotosUncompressed = false;
+	std::atomic<bool> _highQualityPhotos = false;
+	std::atomic<bool> _messageShotEnabled = false;
+	std::atomic<bool> _wideBubbles = false;
+	std::atomic<int> _winBackdropMode = 0;
+	std::atomic<bool> _customTranslatorEnabled = false;
+	std::atomic<int> _translatorProvider = 0;
+	std::atomic<bool> _byokTranscriptionEnabled = false;
+	std::atomic<bool> _byokSummarizerEnabled = false;
 	QString _deletedLabel = u"[Deleted]"_q;
+	QString _externalVideoPlayer;
+	QString _translatorTargetLang = u"en"_q;
+	QString _translatorEndpoint;
+	QString _byokEndpoint;
+	QString _byokModel;
+	QString _byokWhisperEndpoint;
+	QString _byokWhisperModel = u"whisper-1"_q;
 
 	rpl::event_stream<> _changes;
 };

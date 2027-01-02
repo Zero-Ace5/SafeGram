@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item.h"
 
 #include "ext/safegram_archive.h"
+#include "ext/safegram_filters.h"
 #include "ext/safegram_settings.h"
 
 #include "api/api_premium.h"
@@ -4811,6 +4812,20 @@ void HistoryItem::detectTextLinks(
 }
 
 void HistoryItem::setText(TextWithEntities textWithEntities) {
+	if (!out() && isRegular() && !isService()) {
+		const auto &sg = SafeGram::Settings::Instance();
+		if (sg.hideBlockedInGroups()
+			&& !_history->peer->isUser()
+			&& author()->isUser()
+			&& author()->asUser()->isBlocked()) {
+			textWithEntities = { u"[Message from blocked user hidden]"_q };
+		} else if (sg.zalgoFilter() || sg.regexFiltersEnabled()) {
+			textWithEntities = SafeGram::ApplyMessageFilters(
+				std::move(textWithEntities),
+				sg.zalgoFilter(),
+				sg.regexFiltersEnabled());
+		}
+	}
 	detectTextLinks(textWithEntities);
 	setTextValue((_media && _media->consumeMessageText(textWithEntities))
 		? TextWithEntities()

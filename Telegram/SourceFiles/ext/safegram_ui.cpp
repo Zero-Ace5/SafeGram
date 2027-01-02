@@ -10,8 +10,12 @@ Licensed under GNU GPL v3.
 #include "data/data_forum_topic.h"
 #include "data/data_peer.h"
 #include "data/data_session.h"
+#include "ext/safegram_ai.h"
 #include "ext/safegram_archive.h"
+#include "ext/safegram_filters.h"
+#include "ext/safegram_media.h"
 #include "ext/safegram_metadata.h"
+#include "ext/safegram_privacy.h"
 #include "ext/safegram_settings.h"
 #include "ext/safegram_updater.h"
 #include "history/history.h"
@@ -1331,6 +1335,350 @@ void SafeGramSection::setupContent() {
 		u"logs fingerprint bluetooth gpu hardware"_q,
 		sg.minimalLogging(),
 		[](bool v) { SafeGram::Settings::Instance().setMinimalLogging(v); });
+
+	addToggle(
+		u"Strip URL Tracking Parameters"_q,
+		u"utm fbclid gclid url tracker privacy link"_q,
+		sg.stripUrlTrackers(),
+		[](bool v) { SafeGram::Settings::Instance().setStripUrlTrackers(v); });
+
+	addToggle(
+		u"Phishing & Homograph Link Warning"_q,
+		u"phishing punycode homograph link spoof warning"_q,
+		sg.phishingLinkWarning(),
+		[](bool v) { SafeGram::Settings::Instance().setPhishingLinkWarning(v); });
+
+	addToggle(
+		u"Warn Before Pasting Secrets / API Keys"_q,
+		u"paste secret api key token private key warning"_q,
+		sg.pasteSecretWarning(),
+		[](bool v) { SafeGram::Settings::Instance().setPasteSecretWarning(v); });
+
+	addToggle(
+		u"Strip Photo EXIF / Metadata on Upload"_q,
+		u"exif gps metadata strip upload photo"_q,
+		sg.stripUploadMetadata(),
+		[](bool v) { SafeGram::Settings::Instance().setStripUploadMetadata(v); });
+
+	addToggle(
+		u"Anonymize Uploaded Filenames"_q,
+		u"filename anonymous photo video upload privacy"_q,
+		sg.anonymousFilenames(),
+		[](bool v) { SafeGram::Settings::Instance().setAnonymousFilenames(v); });
+
+	addToggle(
+		u"Force Relay Calls (Disable P2P IP Exposure)"_q,
+		u"calls relay p2p ip hide voip"_q,
+		sg.forceRelayCalls(),
+		[](bool v) { SafeGram::Settings::Instance().setForceRelayCalls(v); });
+
+	addToggle(
+		u"Confirm Before Sending Stickers, GIFs & Voice"_q,
+		u"confirm send sticker gif voice media"_q,
+		sg.confirmBeforeSendMedia(),
+		[](bool v) {
+			SafeGram::Settings::Instance().setConfirmBeforeSendMedia(v);
+		});
+
+	addToggle(
+		u"Hidden Chats PIN Vault"_q,
+		u"hidden chats vault pin lock duress"_q,
+		sg.hiddenChatsVaultEnabled(),
+		[](bool v) {
+			SafeGram::Settings::Instance().setHiddenChatsVaultEnabled(v);
+			SafeGram::RefreshVaultDialogVisibility();
+		});
+
+	addFilterable(u"Manage Hidden Chats Vault & Duress PIN"_q, [&](not_null<Ui::VerticalLayout*> box) {
+		const auto vaultBtn = AddButtonWithIcon(
+			box,
+			rpl::single(u"Manage Hidden Chats Vault & Duress PIN"_q),
+			st::settingsButton,
+			{ &st::menuIconLock });
+		vaultBtn->addClickHandler([=] {
+			SafeGram::ShowVaultManagerBox(ctrl);
+		});
+	});
+
+	addFilterable(u"Privacy Checkup Dashboard audit"_q, [&](not_null<Ui::VerticalLayout*> box) {
+		const auto checkupBtn = AddButtonWithIcon(
+			box,
+			rpl::single(u"Run Privacy Checkup"_q),
+			st::settingsButtonNoIcon);
+		checkupBtn->addClickHandler([=] {
+			SafeGram::ShowPrivacyCheckupBox(ctrl);
+		});
+	});
+
+	addFilterable(u"Kaboom Local Wipe emergency logout"_q, [&](not_null<Ui::VerticalLayout*> box) {
+		const auto kaboomBtn = AddButtonWithIcon(
+			box,
+			rpl::single(u"Kaboom Wipe (Clear SafeGram Data & Log Out)"_q),
+			st::settingsButton,
+			{ &st::menuIconLeaveAttention });
+		kaboomBtn->addClickHandler([=] {
+			ctrl->show(Ui::MakeConfirmBox({
+				.text = rpl::single(
+					u"Immediately wipe all SafeGram local archive/settings and log out active sessions?"_q),
+				.confirmed = [=](Fn<void()> close) {
+					close();
+					SafeGram::TriggerKaboomWipe(ctrl);
+				},
+				.confirmText = rpl::single(u"Wipe & Log Out"_q),
+				.confirmStyle = &st::attentionBoxButton,
+			}));
+		});
+	});
+
+	addDividerBlock([](not_null<Ui::VerticalLayout*> box) {
+		Ui::AddSkip(box);
+		Ui::AddDivider(box);
+	});
+
+	// --- Section 3: Filters, Chat & Forward Pro ---
+	addHeader(u"Filters, Chat & Forward Pro"_q);
+
+	addToggle(
+		u"Regex Message Filters & Promo-Footer Cleaner"_q,
+		u"regex filter spam promo footer clean"_q,
+		sg.regexFiltersEnabled(),
+		[](bool v) { SafeGram::Settings::Instance().setRegexFiltersEnabled(v); });
+
+	addFilterable(u"Manage Regex Filter Rules tester"_q, [&](not_null<Ui::VerticalLayout*> box) {
+		const auto btn = AddButtonWithIcon(
+			box,
+			rpl::single(u"Manage Regex Filter Rules"_q),
+			st::settingsButtonNoIcon);
+		btn->addClickHandler([=] {
+			SafeGram::ShowRegexFiltersBox(ctrl);
+		});
+	});
+
+	addToggle(
+		u"Filter Zalgo / Diacritic Spam Text"_q,
+		u"zalgo unicode spam filter"_q,
+		sg.zalgoFilter(),
+		[](bool v) { SafeGram::Settings::Instance().setZalgoFilter(v); });
+
+	addToggle(
+		u"Hide Messages from Blocked Users in Groups"_q,
+		u"blocked users hide groups spam"_q,
+		sg.hideBlockedInGroups(),
+		[](bool v) { SafeGram::Settings::Instance().setHideBlockedInGroups(v); });
+
+	addToggle(
+		u"Auto-Mute Newly Joined Channels & Groups"_q,
+		u"auto mute join channel group"_q,
+		sg.autoMuteOnJoin(),
+		[](bool v) { SafeGram::Settings::Instance().setAutoMuteOnJoin(v); });
+
+	addToggle(
+		u"Forward Pro (No-Quote & Quick Forward to Saved)"_q,
+		u"forward quote saved messages quick"_q,
+		sg.forwardProEnabled(),
+		[](bool v) { SafeGram::Settings::Instance().setForwardProEnabled(v); });
+
+	addToggle(
+		u"Delete for Everyone Checked by Default"_q,
+		u"delete revoke everyone default"_q,
+		sg.deleteForEveryoneDefault(),
+		[](bool v) {
+			SafeGram::Settings::Instance().setDeleteForEveryoneDefault(v);
+		});
+
+	addToggle(
+		u"Auto-Schedule Messages When Slow-Mode Active"_q,
+		u"slowmode schedule auto send"_q,
+		sg.autoScheduleSlowMode(),
+		[](bool v) { SafeGram::Settings::Instance().setAutoScheduleSlowMode(v); });
+
+	addToggle(
+		u"Local Chat Aliases & Private Contact Notes"_q,
+		u"alias nickname notes contact local"_q,
+		sg.localChatAliases(),
+		[](bool v) { SafeGram::Settings::Instance().setLocalChatAliases(v); });
+
+	addToggle(
+		u"Unlimited Local Pins"_q,
+		u"pins local unlimited chats"_q,
+		sg.localPinsEnabled(),
+		[](bool v) { SafeGram::Settings::Instance().setLocalPinsEnabled(v); });
+
+	addFilterable(u"Browse Unlimited Local Pins"_q, [&](not_null<Ui::VerticalLayout*> box) {
+		const auto pinsBtn = AddButtonWithIcon(
+			box,
+			rpl::single(u"Browse Local Pins"_q),
+			st::settingsButton,
+			{ &st::menuIconPin });
+		pinsBtn->addClickHandler([=] {
+			SafeGram::ShowLocalPinsBox(ctrl);
+		});
+	});
+
+	addToggle(
+		u"Admin Power Tools (Quick Admins List)"_q,
+		u"admin tools group channel moderators"_q,
+		sg.adminPowerTools(),
+		[](bool v) { SafeGram::Settings::Instance().setAdminPowerTools(v); });
+
+	addToggle(
+		u"Developer Tools (Copy Inline Bot Callback Data)"_q,
+		u"developer bot callback json inline"_q,
+		sg.developerPowerTools(),
+		[](bool v) { SafeGram::Settings::Instance().setDeveloperPowerTools(v); });
+
+	addDividerBlock([](not_null<Ui::VerticalLayout*> box) {
+		Ui::AddSkip(box);
+		Ui::AddDivider(box);
+	});
+
+	// --- Section 4: Appearance, Media & Network ---
+	addHeader(u"Appearance, Media & Network"_q);
+
+	addToggle(
+		u"Wide Message Bubbles"_q,
+		u"wide bubbles width chat layout"_q,
+		sg.wideBubbles(),
+		[](bool v) {
+			SafeGram::Settings::Instance().setWideBubbles(v);
+			SafeGram::RefreshAllChatViews();
+		});
+
+	addFilterable(u"Windows 11 Backdrop Mica Acrylic Glass"_q, [&](not_null<Ui::VerticalLayout*> box) {
+		const auto backdropLabel = rpl::single(rpl::empty)
+			| rpl::then(SafeGram::Settings::Instance().changes())
+			| rpl::map([] {
+				const auto m = SafeGram::Settings::Instance().winBackdropMode();
+				return (m == 1) ? u"Mica"_q : (m == 2) ? u"Acrylic"_q : u"Off"_q;
+			});
+		const auto btn = AddButtonWithLabel(
+			box,
+			rpl::single(u"Windows 11 Window Backdrop"_q),
+			backdropLabel,
+			st::settingsButtonNoIcon);
+		btn->addClickHandler([=] {
+			ctrl->show(Box([=](not_null<Ui::GenericBox*> b) {
+				SingleChoiceBox(b, {
+					.title = rpl::single(u"Windows 11 Backdrop"_q),
+					.options = { u"Off"_q, u"Mica"_q, u"Acrylic"_q },
+					.initialSelection = SafeGram::Settings::Instance().winBackdropMode(),
+					.callback = [](int idx) {
+						SafeGram::Settings::Instance().setWinBackdropMode(idx);
+						SafeGram::RefreshAllWindowBackdrops();
+					},
+				});
+			}));
+		});
+	});
+
+	addToggle(
+		u"Send Photos Uncompressed by Default"_q,
+		u"photos uncompressed document raw quality"_q,
+		sg.sendPhotosUncompressed(),
+		[](bool v) {
+			SafeGram::Settings::Instance().setSendPhotosUncompressed(v);
+		});
+
+	addToggle(
+		u"High-Quality Photo Compression (96% JPEG)"_q,
+		u"jpeg quality 96 photo compression"_q,
+		sg.highQualityPhotos(),
+		[](bool v) { SafeGram::Settings::Instance().setHighQualityPhotos(v); });
+
+	addToggle(
+		u"Message Shot Privacy Cards"_q,
+		u"message shot screenshot card anonymous"_q,
+		sg.messageShotEnabled(),
+		[](bool v) { SafeGram::Settings::Instance().setMessageShotEnabled(v); });
+
+	addFilterable(u"External Video Player MPV VLC path"_q, [&](not_null<Ui::VerticalLayout*> box) {
+		const auto playerLabel = rpl::single(rpl::empty)
+			| rpl::then(SafeGram::Settings::Instance().changes())
+			| rpl::map([] {
+				const auto p = SafeGram::Settings::Instance().externalVideoPlayer();
+				return p.isEmpty() ? u"Off"_q : p;
+			});
+		const auto btn = AddButtonWithLabel(
+			box,
+			rpl::single(u"External Video Player (MPV / VLC)"_q),
+			playerLabel,
+			st::settingsButtonNoIcon);
+		btn->addClickHandler([=] {
+			ctrl->show(Box([=](not_null<Ui::GenericBox*> b) {
+				b->setTitle(rpl::single(u"External Video Player"_q));
+				const auto c = b->verticalLayout();
+				const auto field = c->add(
+					object_ptr<Ui::InputField>(
+						c,
+						st::defaultInputField,
+						rpl::single(u"Path to mpv.exe or vlc.exe (empty = Off)"_q),
+						SafeGram::Settings::Instance().externalVideoPlayer()),
+					st::boxRowPadding);
+				b->addButton(tr::lng_settings_save(), [=] {
+					SafeGram::Settings::Instance().setExternalVideoPlayer(
+						field->getLastText());
+					b->closeBox();
+				});
+				b->addButton(tr::lng_cancel(), [=] { b->closeBox(); });
+				b->addLeftButton(rpl::single(u"Clear"_q), [=] {
+					SafeGram::Settings::Instance().setExternalVideoPlayer(QString());
+					b->closeBox();
+				});
+			}));
+		});
+	});
+
+	addFilterable(u"Telegram DC1 DC5 Latency Diagnostics ping network"_q, [&](not_null<Ui::VerticalLayout*> box) {
+		const auto dcBtn = AddButtonWithIcon(
+			box,
+			rpl::single(u"DC1–DC5 Latency Diagnostics"_q),
+			st::settingsButtonNoIcon);
+		dcBtn->addClickHandler([=] {
+			SafeGram::ShowDcDiagnosticsBox(ctrl);
+		});
+	});
+
+	addDividerBlock([](not_null<Ui::VerticalLayout*> box) {
+		Ui::AddSkip(box);
+		Ui::AddDivider(box);
+	});
+
+	// --- Section 5: AI, Translation & Whisper (BYOK) ---
+	addHeader(u"AI, Translation & Whisper (BYOK)"_q);
+
+	addToggle(
+		u"Multi-Engine Message Translator"_q,
+		u"translate google lingva deeplx byok"_q,
+		sg.customTranslatorEnabled(),
+		[](bool v) {
+			SafeGram::Settings::Instance().setCustomTranslatorEnabled(v);
+		});
+
+	addToggle(
+		u"BYOK / Local Whisper Voice Transcription"_q,
+		u"whisper transcribe voice audio speech byok"_q,
+		sg.byokTranscriptionEnabled(),
+		[](bool v) {
+			SafeGram::Settings::Instance().setByokTranscriptionEnabled(v);
+		});
+
+	addToggle(
+		u"BYOK AI Chat Summarizer (Opt-In Confirm)"_q,
+		u"ai summarize chat unread byok ollama openai"_q,
+		sg.byokSummarizerEnabled(),
+		[](bool v) {
+			SafeGram::Settings::Instance().setByokSummarizerEnabled(v);
+		});
+
+	addFilterable(u"Configure Translator, Whisper & BYOK AI Keys"_q, [&](not_null<Ui::VerticalLayout*> box) {
+		const auto aiBtn = AddButtonWithIcon(
+			box,
+			rpl::single(u"Configure Translator, Whisper & BYOK AI"_q),
+			st::settingsButtonNoIcon);
+		aiBtn->addClickHandler([=] {
+			SafeGram::ShowByokConfigBox(ctrl);
+		});
+	});
 
 	addDividerBlock([](not_null<Ui::VerticalLayout*> box) {
 		Ui::AddSkip(box);

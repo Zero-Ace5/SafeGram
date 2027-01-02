@@ -66,6 +66,17 @@ struct BookmarkRecord {
 	QStringList tags;
 };
 
+struct RegexFilterRule {
+	QString pattern;
+	int action = 0; // 0=Hide text, 1=Spoiler, 2=Strip matched promo footer
+	bool enabled = true;
+};
+
+struct LocalAliasEntry {
+	QString alias;
+	QString note;
+};
+
 struct ArchiveStats {
 	int deletedCount = 0;
 	int editThreads = 0;
@@ -138,6 +149,39 @@ public:
 	void clearAllLocalMutes(uint64 accountId);
 	void importLegacyLocalMutes(const std::vector<LocalMuteEntry> &entries);
 
+	// --- Encrypted Batch 2 & 3 Stores (Vault, Filters, Aliases, Local Pins, BYOK Secrets) ---
+	[[nodiscard]] bool isPeerHiddenInVault(uint64 accountId, uint64 peerId) const;
+	void togglePeerInVault(uint64 accountId, uint64 peerId);
+	[[nodiscard]] std::vector<AccountPeerKey> vaultPeers(uint64 accountId) const;
+	[[nodiscard]] bool isVaultUnlocked() const;
+	void lockVault();
+	[[nodiscard]] bool hasVaultPin() const;
+	[[nodiscard]] bool setVaultPin(const QString &pin);
+	void clearVaultPin();
+	[[nodiscard]] bool hasDuressPin() const;
+	[[nodiscard]] bool setDuressPin(const QString &pin);
+	void clearDuressPin();
+	enum class PinCheckResult { Invalid, Unlocked, DuressTriggered };
+	[[nodiscard]] PinCheckResult checkVaultPin(const QString &pin);
+
+	[[nodiscard]] std::vector<RegexFilterRule> regexFilters() const;
+	void setRegexFilters(std::vector<RegexFilterRule> rules);
+
+	[[nodiscard]] QString peerAlias(uint64 accountId, uint64 peerId) const;
+	[[nodiscard]] QString peerNote(uint64 accountId, uint64 peerId) const;
+	void setPeerAliasAndNote(
+		uint64 accountId,
+		uint64 peerId,
+		const QString &alias,
+		const QString &note);
+
+	[[nodiscard]] bool isLocallyPinned(uint64 accountId, uint64 peerId) const;
+	void toggleLocalPin(uint64 accountId, uint64 peerId);
+	[[nodiscard]] std::vector<AccountPeerKey> localPins(uint64 accountId) const;
+
+	[[nodiscard]] QString secretValue(const QString &name) const;
+	void setSecretValue(const QString &name, const QString &value);
+
 	void pruneExpired(int retentionDays);
 	void wipeAll();
 
@@ -187,6 +231,14 @@ private:
 	std::map<MessageKey, BookmarkRecord> _bookmarks;
 	std::set<AccountPeerKey> _excludedPeers;
 	std::map<LocalMuteKey, int64> _localMutes;
+	std::set<AccountPeerKey> _vaultPeers;
+	std::atomic<bool> _vaultUnlocked = false;
+	QString _vaultPinHash;
+	QString _duressPinHash;
+	std::vector<RegexFilterRule> _regexFilters;
+	std::map<AccountPeerKey, LocalAliasEntry> _aliases;
+	std::set<AccountPeerKey> _localPins;
+	std::map<QString, QString> _secrets;
 
 	base::Timer _flushTimer;
 	rpl::event_stream<> _changes;

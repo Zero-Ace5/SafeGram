@@ -12,6 +12,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/qt/qt_key_modifiers.h"
 #include "base/qthelp_regex.h"
 #include "base/random.h"
+#include "ext/safegram_privacy.h"
+#include "ext/safegram_settings.h"
 #include "base/unixtime.h"
 #include "chat_helpers/bot_command.h"
 #include "core/application.h"
@@ -561,10 +563,15 @@ void HiddenUrlClickHandler::Open(QString url, QVariant context) {
 			my.forceExternalUrlConfirmation = true;
 			openContext = QVariant::fromValue(my);
 		}
+		const auto sgPhishingReason = (!isEmail
+				&& SafeGram::Settings::Instance().phishingLinkWarning())
+			? SafeGram::DetectPhishingRisk(url)
+			: QString();
 		const auto open = [=] {
 			UrlClickHandler::Open(url, openContext);
 		};
 		if (forceConfirmation
+			|| !sgPhishingReason.isEmpty()
 			|| (confirmAfterIvFallback && !canTryIv)
 			|| (HiddenUrlRequiresConfirmation(parsedUrl, my)
 				&& !skipConfirmation)) {
@@ -593,7 +600,10 @@ void HiddenUrlClickHandler::Open(QString url, QVariant context) {
 				: Core::App().activeWindow();
 			auto box = Box([=](not_null<Ui::GenericBox*> box) {
 				Ui::ConfirmBox(box, {
-					.text = (tr::lng_open_this_link(tr::now)),
+					.text = sgPhishingReason.isEmpty()
+						? tr::lng_open_this_link(tr::now)
+						: (u"Warning: "_q + sgPhishingReason + u"\n\n"_q
+							+ tr::lng_open_this_link(tr::now)),
 					.confirmed = [=](Fn<void()> hide) { hide(); open(); },
 					.confirmText = tr::lng_open_link(),
 					.labelStyle = my.dark ? &st::groupCallBoxLabel : nullptr,

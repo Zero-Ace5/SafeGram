@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/notifications_manager.h"
 
+#include "ext/safegram_archive.h"
 #include "ext/safegram_settings.h"
 
 #include "api/api_reactions_notify_settings.h"
@@ -168,6 +169,13 @@ base::options::toggle HideReplyButtonOption({
 		PeerData *notifyBy) {
 	const auto &sg = SafeGram::Settings::Instance();
 	const auto accountId = thread->session().userId().bare;
+	if (sg.hiddenChatsVaultEnabled()
+		&& !SafeGram::ArchiveStore::Instance().isVaultUnlocked()
+		&& SafeGram::ArchiveStore::Instance().isPeerHiddenInVault(
+			accountId,
+			thread->peer()->id.value)) {
+		return true;
+	}
 	if (sg.isLocallyMuted(
 			accountId,
 			thread->peer()->id.value,

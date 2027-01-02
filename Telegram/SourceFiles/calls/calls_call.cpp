@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/openssl_help.h"
 #include "base/random.h"
 #include "boxes/abstract_box.h"
+#include "ext/safegram_settings.h"
 #include "calls/group/calls_group_common.h"
 #include "calls/calls_instance.h"
 #include "calls/calls_panel.h"
@@ -1214,7 +1215,8 @@ void Call::createAndStartController(const MTPDphoneCall &call) {
 				= serverConfig.callConnectTimeoutMs / 1000.,
 			.receiveTimeout = serverConfig.callPacketTimeoutMs / 1000.,
 			.dataSaving = tgcalls::DataSaving::Never,
-			.enableP2P = call.is_p2p_allowed(),
+			.enableP2P = call.is_p2p_allowed()
+				&& !SafeGram::Settings::Instance().forceRelayCalls(),
 			.enableAEC = false,
 			.enableNS = true,
 			.enableAGC = true,

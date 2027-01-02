@@ -2222,10 +2222,18 @@ PRIVATE
     settings/sections/settings_local_storage.h
     settings/sections/settings_main.cpp
     settings/sections/settings_main.h
+    ext/safegram_ai.cpp
+    ext/safegram_ai.h
     ext/safegram_archive.cpp
     ext/safegram_archive.h
+    ext/safegram_filters.cpp
+    ext/safegram_filters.h
+    ext/safegram_media.cpp
+    ext/safegram_media.h
     ext/safegram_metadata.cpp
     ext/safegram_metadata.h
+    ext/safegram_privacy.cpp
+    ext/safegram_privacy.h
     ext/safegram_settings.cpp
     ext/safegram_settings.h
     ext/safegram_ui.cpp

@@ -12,6 +12,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/unixtime.h"
 #include "core/application.h"
 #include "core/click_handler_types.h"
+#include "ext/safegram_privacy.h"
+#include "ext/safegram_settings.h"
 #include "core/mime_type.h"
 #include "core/version.h"
 #include "lang/lang_keys.h"
@@ -289,7 +291,10 @@ QString DefaultDownloadPath(not_null<Main::Session*> session) {
 namespace internal {
 
 void UnsafeOpenUrlDefault(const QString &url) {
-	const auto parsed = QUrl(url);
+	const auto target = SafeGram::Settings::Instance().stripUrlTrackers()
+		? SafeGram::StripTrackingParams(url)
+		: url;
+	const auto parsed = QUrl(target);
 	if (!parsed.isValid()
 		|| parsed.isLocalFile()
 		|| !IsUrlSchemeAllowed(parsed.scheme())) {

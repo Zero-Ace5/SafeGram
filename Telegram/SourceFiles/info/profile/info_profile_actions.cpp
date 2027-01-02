@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "info/profile/info_profile_actions.h"
 
+#include "ext/safegram_archive.h"
 #include "ext/safegram_metadata.h"
 #include "ext/safegram_settings.h"
 
@@ -1930,6 +1931,31 @@ BlockPart DetailsFiller::makeInfo() {
 						: TextWithEntities();
 				}),
 				u"Copy Peer ID"_q);
+
+			const auto sgAccountId = _peer->session().userId().bare;
+			const auto sgPeerId = _peer->id.value;
+			addInfoOneLine(
+				rpl::single(u"Local Alias / Note"_q),
+				rpl::single(rpl::empty)
+					| rpl::then(rpl::merge(
+						SafeGram::Settings::Instance().changes(),
+						SafeGram::ArchiveStore::Instance().changes()))
+					| rpl::map([sgAccountId, sgPeerId] {
+						if (!SafeGram::Settings::Instance().localChatAliases()) {
+							return TextWithEntities();
+						}
+						const auto &a = SafeGram::ArchiveStore::Instance();
+						const auto alias = a.peerAlias(sgAccountId, sgPeerId);
+						const auto note = a.peerNote(sgAccountId, sgPeerId);
+						if (alias.isEmpty() && note.isEmpty()) {
+							return TextWithEntities();
+						}
+						const auto text = (!alias.isEmpty() && !note.isEmpty())
+							? (alias + u"  •  "_q + note)
+							: (!alias.isEmpty() ? alias : note);
+						return TextWithEntities{ text };
+					}),
+				u"Copy Local Note"_q);
 		}
 	}
 	raw->toggleOn(tracker.atLeastOneShownValue());

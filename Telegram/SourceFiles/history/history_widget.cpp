@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/history_widget.h"
 
+#include "ext/safegram_privacy.h"
 #include "ext/safegram_settings.h"
 
 #include "api/api_bot.h"
@@ -696,6 +697,28 @@ HistoryWidget::HistoryWidget(
 		if (action == Ui::InputField::MimeAction::Check) {
 			return canSendFiles(data);
 		} else if (action == Ui::InputField::MimeAction::Insert) {
+			if (SafeGram::Settings::Instance().pasteSecretWarning()
+				&& data->hasText()) {
+				const auto clipText = data->text();
+				const auto secretLabel = SafeGram::DetectLeakedSecret(clipText);
+				if (!secretLabel.isEmpty()) {
+					const auto weakField = QPointer<Ui::InputField>(_field.data());
+					controller()->show(Ui::MakeConfirmBox({
+						.text = rpl::single(
+							u"Possible %1 detected in clipboard. Paste it into this chat anyway?"_q
+								.arg(secretLabel)),
+						.confirmed = [=](Fn<void()> close) {
+							close();
+							if (weakField) {
+								weakField->textCursor().insertText(clipText);
+							}
+						},
+						.confirmText = rpl::single(u"Paste Anyway"_q),
+						.confirmStyle = &st::attentionBoxButton,
+					}));
+					return true;
+				}
+			}
 			if (confirmSendingFiles(
 					data,
 					std::nullopt,
@@ -1459,6 +1482,18 @@ void HistoryWidget::initVoiceRecordBar() {
 
 	_voiceRecordBar->sendVoiceRequests(
 	) | rpl::on_next([=](const VoiceToSend &data) {
+		if (SafeGram::Settings::Instance().confirmBeforeSendMedia()) {
+			const auto copy = data;
+			controller()->show(Ui::MakeConfirmBox({
+				.text = rpl::single(u"Send this voice message?"_q),
+				.confirmed = [=](Fn<void()> close) {
+					close();
+					sendVoice(copy);
+				},
+				.confirmText = tr::lng_send_button(),
+			}));
+			return;
+		}
 		sendVoice(data);
 	}, lifetime());
 
@@ -6269,9 +6304,18 @@ void HistoryWidget::send(Api::SendOptions options, bool withAiStyle) {
 		action.replyTo = replyTo();
 		auto message = Api::MessageToSend(std::move(action));
 		message.textWithTags = _field->getTextWithAppliedMarkdown();
-		if (!session().ephemeralMessages().wouldSend(message)
-			&& showSlowmodeError()) {
-			return;
+		if (!session().ephemeralMessages().wouldSend(message)) {
+			if (SafeGram::Settings::Instance().autoScheduleSlowMode()
+				&& _peer
+				&& (_peer->slowmodeSecondsLeft() > 0)) {
+				options.scheduled = base::unixtime::now()
+					+ _peer->slowmodeSecondsLeft()
+					+ 2;
+				controller()->showToast(
+					u"Slow-mode active: message scheduled after cooldown."_q);
+			} else if (showSlowmodeError()) {
+				return;
+			}
 		}
 	}
 	if (_voiceRecordBar->isListenState()) {
@@ -10858,6 +10902,34 @@ bool HistoryWidget::sendExistingDocument(
 		if (!checked) {
 			return false;
 		}
+	}
+
+	if (SafeGram::Settings::Instance().confirmBeforeSendMedia()
+		&& !localId.has_value()
+		&& (document->sticker() || document->isAnimation())) {
+		const auto kind = document->sticker() ? u"sticker"_q : u"GIF"_q;
+		const auto weakSelf = base::make_weak(this);
+		const auto docPtr = document;
+		const auto msgCopy = messageToSend;
+		controller()->show(Ui::MakeConfirmBox({
+			.text = rpl::single(u"Send this %1?"_q.arg(kind)),
+			.confirmed = [=](Fn<void()> close) {
+				close();
+				if (const auto self = weakSelf.get()) {
+					auto copy = msgCopy;
+					Api::SendExistingDocument(std::move(copy), docPtr, localId);
+					if (self->_autocomplete
+						&& self->_autocomplete->stickersShown()) {
+						self->clearFieldText();
+						self->saveCloudDraft();
+					}
+					self->hideSelectorControlsAnimated();
+					self->setInnerFocus();
+				}
+			},
+			.confirmText = tr::lng_send_button(),
+		}));
+		return true;
 	}
 
 	Api::SendExistingDocument(

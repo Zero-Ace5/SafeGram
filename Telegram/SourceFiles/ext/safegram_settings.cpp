@@ -137,6 +137,76 @@ void Settings::load() {
 			obj.value(u"checkSafeGramUpdates"_q).toBool(false));
 		_minimalLogging.store(
 			obj.value(u"minimalLogging"_q).toBool(false));
+		_stripUrlTrackers.store(obj.value(u"stripUrlTrackers"_q).toBool(false));
+		_phishingLinkWarning.store(
+			obj.value(u"phishingLinkWarning"_q).toBool(false));
+		_pasteSecretWarning.store(
+			obj.value(u"pasteSecretWarning"_q).toBool(false));
+		_stripUploadMetadata.store(
+			obj.value(u"stripUploadMetadata"_q).toBool(false));
+		_anonymousFilenames.store(
+			obj.value(u"anonymousFilenames"_q).toBool(false));
+		_forceRelayCalls.store(obj.value(u"forceRelayCalls"_q).toBool(false));
+		_confirmBeforeSendMedia.store(
+			obj.value(u"confirmBeforeSendMedia"_q).toBool(false));
+		_hiddenChatsVaultEnabled.store(
+			obj.value(u"hiddenChatsVaultEnabled"_q).toBool(false));
+		_regexFiltersEnabled.store(
+			obj.value(u"regexFiltersEnabled"_q).toBool(false));
+		_zalgoFilter.store(obj.value(u"zalgoFilter"_q).toBool(false));
+		_hideBlockedInGroups.store(
+			obj.value(u"hideBlockedInGroups"_q).toBool(false));
+		_autoMuteOnJoin.store(obj.value(u"autoMuteOnJoin"_q).toBool(false));
+		_adminPowerTools.store(obj.value(u"adminPowerTools"_q).toBool(false));
+		_forwardProEnabled.store(
+			obj.value(u"forwardProEnabled"_q).toBool(false));
+		_deleteForEveryoneDefault.store(
+			obj.value(u"deleteForEveryoneDefault"_q).toBool(false));
+		_autoScheduleSlowMode.store(
+			obj.value(u"autoScheduleSlowMode"_q).toBool(false));
+		_localChatAliases.store(obj.value(u"localChatAliases"_q).toBool(false));
+		_localPinsEnabled.store(obj.value(u"localPinsEnabled"_q).toBool(false));
+		_developerPowerTools.store(
+			obj.value(u"developerPowerTools"_q).toBool(false));
+		_sendPhotosUncompressed.store(
+			obj.value(u"sendPhotosUncompressed"_q).toBool(false));
+		_highQualityPhotos.store(
+			obj.value(u"highQualityPhotos"_q).toBool(false));
+		_messageShotEnabled.store(
+			obj.value(u"messageShotEnabled"_q).toBool(false));
+		_wideBubbles.store(obj.value(u"wideBubbles"_q).toBool(false));
+		_winBackdropMode.store(std::clamp(
+			obj.value(u"winBackdropMode"_q).toInt(0),
+			0,
+			2));
+		_externalVideoPlayer = obj.value(u"externalVideoPlayer"_q)
+			.toString().trimmed();
+		_customTranslatorEnabled.store(
+			obj.value(u"customTranslatorEnabled"_q).toBool(false));
+		_translatorProvider.store(std::clamp(
+			obj.value(u"translatorProvider"_q).toInt(0),
+			0,
+			3));
+		const auto tLang = obj.value(u"translatorTargetLang"_q)
+			.toString().trimmed();
+		if (!tLang.isEmpty()) {
+			_translatorTargetLang = tLang.left(12);
+		}
+		_translatorEndpoint = obj.value(u"translatorEndpoint"_q)
+			.toString().trimmed();
+		_byokTranscriptionEnabled.store(
+			obj.value(u"byokTranscriptionEnabled"_q).toBool(false));
+		_byokSummarizerEnabled.store(
+			obj.value(u"byokSummarizerEnabled"_q).toBool(false));
+		_byokEndpoint = obj.value(u"byokEndpoint"_q).toString().trimmed();
+		_byokModel = obj.value(u"byokModel"_q).toString().trimmed();
+		_byokWhisperEndpoint = obj.value(u"byokWhisperEndpoint"_q)
+			.toString().trimmed();
+		const auto wModel = obj.value(u"byokWhisperModel"_q)
+			.toString().trimmed();
+		if (!wModel.isEmpty()) {
+			_byokWhisperModel = wModel;
+		}
 
 		if (obj.contains(u"localMutes"_q)) {
 			stripLegacyMutesFromDisk = true;
@@ -209,6 +279,41 @@ void Settings::save() {
 		obj.insert(u"editHistoryDiffs"_q, _editHistoryDiffs.load());
 		obj.insert(u"checkSafeGramUpdates"_q, _checkSafeGramUpdates.load());
 		obj.insert(u"minimalLogging"_q, _minimalLogging.load());
+		obj.insert(u"stripUrlTrackers"_q, _stripUrlTrackers.load());
+		obj.insert(u"phishingLinkWarning"_q, _phishingLinkWarning.load());
+		obj.insert(u"pasteSecretWarning"_q, _pasteSecretWarning.load());
+		obj.insert(u"stripUploadMetadata"_q, _stripUploadMetadata.load());
+		obj.insert(u"anonymousFilenames"_q, _anonymousFilenames.load());
+		obj.insert(u"forceRelayCalls"_q, _forceRelayCalls.load());
+		obj.insert(u"confirmBeforeSendMedia"_q, _confirmBeforeSendMedia.load());
+		obj.insert(u"hiddenChatsVaultEnabled"_q, _hiddenChatsVaultEnabled.load());
+		obj.insert(u"regexFiltersEnabled"_q, _regexFiltersEnabled.load());
+		obj.insert(u"zalgoFilter"_q, _zalgoFilter.load());
+		obj.insert(u"hideBlockedInGroups"_q, _hideBlockedInGroups.load());
+		obj.insert(u"autoMuteOnJoin"_q, _autoMuteOnJoin.load());
+		obj.insert(u"adminPowerTools"_q, _adminPowerTools.load());
+		obj.insert(u"forwardProEnabled"_q, _forwardProEnabled.load());
+		obj.insert(u"deleteForEveryoneDefault"_q, _deleteForEveryoneDefault.load());
+		obj.insert(u"autoScheduleSlowMode"_q, _autoScheduleSlowMode.load());
+		obj.insert(u"localChatAliases"_q, _localChatAliases.load());
+		obj.insert(u"localPinsEnabled"_q, _localPinsEnabled.load());
+		obj.insert(u"developerPowerTools"_q, _developerPowerTools.load());
+		obj.insert(u"sendPhotosUncompressed"_q, _sendPhotosUncompressed.load());
+		obj.insert(u"highQualityPhotos"_q, _highQualityPhotos.load());
+		obj.insert(u"messageShotEnabled"_q, _messageShotEnabled.load());
+		obj.insert(u"wideBubbles"_q, _wideBubbles.load());
+		obj.insert(u"winBackdropMode"_q, _winBackdropMode.load());
+		obj.insert(u"externalVideoPlayer"_q, _externalVideoPlayer);
+		obj.insert(u"customTranslatorEnabled"_q, _customTranslatorEnabled.load());
+		obj.insert(u"translatorProvider"_q, _translatorProvider.load());
+		obj.insert(u"translatorTargetLang"_q, _translatorTargetLang);
+		obj.insert(u"translatorEndpoint"_q, _translatorEndpoint);
+		obj.insert(u"byokTranscriptionEnabled"_q, _byokTranscriptionEnabled.load());
+		obj.insert(u"byokSummarizerEnabled"_q, _byokSummarizerEnabled.load());
+		obj.insert(u"byokEndpoint"_q, _byokEndpoint);
+		obj.insert(u"byokModel"_q, _byokModel);
+		obj.insert(u"byokWhisperEndpoint"_q, _byokWhisperEndpoint);
+		obj.insert(u"byokWhisperModel"_q, _byokWhisperModel);
 	}
 
 	const auto dir = QFileInfo(path).absolutePath();
@@ -364,6 +469,77 @@ void Settings::setMinimalLogging(bool value) {
 	}
 }
 
+bool Settings::stripUrlTrackers() const { ensureLoaded(); return _stripUrlTrackers.load(); }
+void Settings::setStripUrlTrackers(bool v) { ensureLoaded(); if (_stripUrlTrackers.exchange(v) != v) notifyChanged(); }
+bool Settings::phishingLinkWarning() const { ensureLoaded(); return _phishingLinkWarning.load(); }
+void Settings::setPhishingLinkWarning(bool v) { ensureLoaded(); if (_phishingLinkWarning.exchange(v) != v) notifyChanged(); }
+bool Settings::pasteSecretWarning() const { ensureLoaded(); return _pasteSecretWarning.load(); }
+void Settings::setPasteSecretWarning(bool v) { ensureLoaded(); if (_pasteSecretWarning.exchange(v) != v) notifyChanged(); }
+bool Settings::stripUploadMetadata() const { ensureLoaded(); return _stripUploadMetadata.load(); }
+void Settings::setStripUploadMetadata(bool v) { ensureLoaded(); if (_stripUploadMetadata.exchange(v) != v) notifyChanged(); }
+bool Settings::anonymousFilenames() const { ensureLoaded(); return _anonymousFilenames.load(); }
+void Settings::setAnonymousFilenames(bool v) { ensureLoaded(); if (_anonymousFilenames.exchange(v) != v) notifyChanged(); }
+bool Settings::forceRelayCalls() const { ensureLoaded(); return _forceRelayCalls.load(); }
+void Settings::setForceRelayCalls(bool v) { ensureLoaded(); if (_forceRelayCalls.exchange(v) != v) notifyChanged(); }
+bool Settings::confirmBeforeSendMedia() const { ensureLoaded(); return _confirmBeforeSendMedia.load(); }
+void Settings::setConfirmBeforeSendMedia(bool v) { ensureLoaded(); if (_confirmBeforeSendMedia.exchange(v) != v) notifyChanged(); }
+bool Settings::hiddenChatsVaultEnabled() const { ensureLoaded(); return _hiddenChatsVaultEnabled.load(); }
+void Settings::setHiddenChatsVaultEnabled(bool v) { ensureLoaded(); if (_hiddenChatsVaultEnabled.exchange(v) != v) notifyChanged(); }
+bool Settings::regexFiltersEnabled() const { ensureLoaded(); return _regexFiltersEnabled.load(); }
+void Settings::setRegexFiltersEnabled(bool v) { ensureLoaded(); if (_regexFiltersEnabled.exchange(v) != v) notifyChanged(); }
+bool Settings::zalgoFilter() const { ensureLoaded(); return _zalgoFilter.load(); }
+void Settings::setZalgoFilter(bool v) { ensureLoaded(); if (_zalgoFilter.exchange(v) != v) notifyChanged(); }
+bool Settings::hideBlockedInGroups() const { ensureLoaded(); return _hideBlockedInGroups.load(); }
+void Settings::setHideBlockedInGroups(bool v) { ensureLoaded(); if (_hideBlockedInGroups.exchange(v) != v) notifyChanged(); }
+bool Settings::autoMuteOnJoin() const { ensureLoaded(); return _autoMuteOnJoin.load(); }
+void Settings::setAutoMuteOnJoin(bool v) { ensureLoaded(); if (_autoMuteOnJoin.exchange(v) != v) notifyChanged(); }
+bool Settings::adminPowerTools() const { ensureLoaded(); return _adminPowerTools.load(); }
+void Settings::setAdminPowerTools(bool v) { ensureLoaded(); if (_adminPowerTools.exchange(v) != v) notifyChanged(); }
+bool Settings::forwardProEnabled() const { ensureLoaded(); return _forwardProEnabled.load(); }
+void Settings::setForwardProEnabled(bool v) { ensureLoaded(); if (_forwardProEnabled.exchange(v) != v) notifyChanged(); }
+bool Settings::deleteForEveryoneDefault() const { ensureLoaded(); return _deleteForEveryoneDefault.load(); }
+void Settings::setDeleteForEveryoneDefault(bool v) { ensureLoaded(); if (_deleteForEveryoneDefault.exchange(v) != v) notifyChanged(); }
+bool Settings::autoScheduleSlowMode() const { ensureLoaded(); return _autoScheduleSlowMode.load(); }
+void Settings::setAutoScheduleSlowMode(bool v) { ensureLoaded(); if (_autoScheduleSlowMode.exchange(v) != v) notifyChanged(); }
+bool Settings::localChatAliases() const { ensureLoaded(); return _localChatAliases.load(); }
+void Settings::setLocalChatAliases(bool v) { ensureLoaded(); if (_localChatAliases.exchange(v) != v) notifyChanged(); }
+bool Settings::localPinsEnabled() const { ensureLoaded(); return _localPinsEnabled.load(); }
+void Settings::setLocalPinsEnabled(bool v) { ensureLoaded(); if (_localPinsEnabled.exchange(v) != v) notifyChanged(); }
+bool Settings::developerPowerTools() const { ensureLoaded(); return _developerPowerTools.load(); }
+void Settings::setDeveloperPowerTools(bool v) { ensureLoaded(); if (_developerPowerTools.exchange(v) != v) notifyChanged(); }
+bool Settings::sendPhotosUncompressed() const { ensureLoaded(); return _sendPhotosUncompressed.load(); }
+void Settings::setSendPhotosUncompressed(bool v) { ensureLoaded(); if (_sendPhotosUncompressed.exchange(v) != v) notifyChanged(); }
+bool Settings::highQualityPhotos() const { ensureLoaded(); return _highQualityPhotos.load(); }
+void Settings::setHighQualityPhotos(bool v) { ensureLoaded(); if (_highQualityPhotos.exchange(v) != v) notifyChanged(); }
+bool Settings::messageShotEnabled() const { ensureLoaded(); return _messageShotEnabled.load(); }
+void Settings::setMessageShotEnabled(bool v) { ensureLoaded(); if (_messageShotEnabled.exchange(v) != v) notifyChanged(); }
+bool Settings::wideBubbles() const { ensureLoaded(); return _wideBubbles.load(); }
+void Settings::setWideBubbles(bool v) { ensureLoaded(); if (_wideBubbles.exchange(v) != v) notifyChanged(); }
+int Settings::winBackdropMode() const { ensureLoaded(); return _winBackdropMode.load(); }
+void Settings::setWinBackdropMode(int mode) { ensureLoaded(); const auto c = std::clamp(mode, 0, 2); if (_winBackdropMode.exchange(c) != c) notifyChanged(); }
+QString Settings::externalVideoPlayer() const { ensureLoaded(); std::lock_guard<std::mutex> lock(_mutex); return _externalVideoPlayer; }
+void Settings::setExternalVideoPlayer(const QString &path) { ensureLoaded(); const auto t = path.trimmed(); { std::lock_guard<std::mutex> lock(_mutex); if (_externalVideoPlayer == t) return; _externalVideoPlayer = t; } notifyChanged(); }
+bool Settings::customTranslatorEnabled() const { ensureLoaded(); return _customTranslatorEnabled.load(); }
+void Settings::setCustomTranslatorEnabled(bool v) { ensureLoaded(); if (_customTranslatorEnabled.exchange(v) != v) notifyChanged(); }
+int Settings::translatorProvider() const { ensureLoaded(); return _translatorProvider.load(); }
+void Settings::setTranslatorProvider(int p) { ensureLoaded(); const auto c = std::clamp(p, 0, 3); if (_translatorProvider.exchange(c) != c) notifyChanged(); }
+QString Settings::translatorTargetLang() const { ensureLoaded(); std::lock_guard<std::mutex> lock(_mutex); return _translatorTargetLang; }
+void Settings::setTranslatorTargetLang(const QString &lang) { ensureLoaded(); const auto t = lang.trimmed().left(12); if (t.isEmpty()) return; { std::lock_guard<std::mutex> lock(_mutex); if (_translatorTargetLang == t) return; _translatorTargetLang = t; } notifyChanged(); }
+QString Settings::translatorEndpoint() const { ensureLoaded(); std::lock_guard<std::mutex> lock(_mutex); return _translatorEndpoint; }
+void Settings::setTranslatorEndpoint(const QString &url) { ensureLoaded(); const auto t = url.trimmed(); { std::lock_guard<std::mutex> lock(_mutex); if (_translatorEndpoint == t) return; _translatorEndpoint = t; } notifyChanged(); }
+bool Settings::byokTranscriptionEnabled() const { ensureLoaded(); return _byokTranscriptionEnabled.load(); }
+void Settings::setByokTranscriptionEnabled(bool v) { ensureLoaded(); if (_byokTranscriptionEnabled.exchange(v) != v) notifyChanged(); }
+bool Settings::byokSummarizerEnabled() const { ensureLoaded(); return _byokSummarizerEnabled.load(); }
+void Settings::setByokSummarizerEnabled(bool v) { ensureLoaded(); if (_byokSummarizerEnabled.exchange(v) != v) notifyChanged(); }
+QString Settings::byokEndpoint() const { ensureLoaded(); std::lock_guard<std::mutex> lock(_mutex); return _byokEndpoint; }
+void Settings::setByokEndpoint(const QString &url) { ensureLoaded(); const auto t = url.trimmed(); { std::lock_guard<std::mutex> lock(_mutex); if (_byokEndpoint == t) return; _byokEndpoint = t; } notifyChanged(); }
+QString Settings::byokModel() const { ensureLoaded(); std::lock_guard<std::mutex> lock(_mutex); return _byokModel; }
+void Settings::setByokModel(const QString &m) { ensureLoaded(); const auto t = m.trimmed(); { std::lock_guard<std::mutex> lock(_mutex); if (_byokModel == t) return; _byokModel = t; } notifyChanged(); }
+QString Settings::byokWhisperEndpoint() const { ensureLoaded(); std::lock_guard<std::mutex> lock(_mutex); return _byokWhisperEndpoint; }
+void Settings::setByokWhisperEndpoint(const QString &url) { ensureLoaded(); const auto t = url.trimmed(); { std::lock_guard<std::mutex> lock(_mutex); if (_byokWhisperEndpoint == t) return; _byokWhisperEndpoint = t; } notifyChanged(); }
+QString Settings::byokWhisperModel() const { ensureLoaded(); std::lock_guard<std::mutex> lock(_mutex); return _byokWhisperModel; }
+void Settings::setByokWhisperModel(const QString &m) { ensureLoaded(); const auto t = m.trimmed(); if (t.isEmpty()) return; { std::lock_guard<std::mutex> lock(_mutex); if (_byokWhisperModel == t) return; _byokWhisperModel = t; } notifyChanged(); }
+
 QByteArray Settings::exportToJson() const {
 	ensureLoaded();
 	QJsonObject obj;
@@ -395,6 +571,41 @@ QByteArray Settings::exportToJson() const {
 		obj.insert(u"muteBots"_q, _muteBots.load());
 		obj.insert(u"checkSafeGramUpdates"_q, _checkSafeGramUpdates.load());
 		obj.insert(u"minimalLogging"_q, _minimalLogging.load());
+		obj.insert(u"stripUrlTrackers"_q, _stripUrlTrackers.load());
+		obj.insert(u"phishingLinkWarning"_q, _phishingLinkWarning.load());
+		obj.insert(u"pasteSecretWarning"_q, _pasteSecretWarning.load());
+		obj.insert(u"stripUploadMetadata"_q, _stripUploadMetadata.load());
+		obj.insert(u"anonymousFilenames"_q, _anonymousFilenames.load());
+		obj.insert(u"forceRelayCalls"_q, _forceRelayCalls.load());
+		obj.insert(u"confirmBeforeSendMedia"_q, _confirmBeforeSendMedia.load());
+		obj.insert(u"hiddenChatsVaultEnabled"_q, _hiddenChatsVaultEnabled.load());
+		obj.insert(u"regexFiltersEnabled"_q, _regexFiltersEnabled.load());
+		obj.insert(u"zalgoFilter"_q, _zalgoFilter.load());
+		obj.insert(u"hideBlockedInGroups"_q, _hideBlockedInGroups.load());
+		obj.insert(u"autoMuteOnJoin"_q, _autoMuteOnJoin.load());
+		obj.insert(u"adminPowerTools"_q, _adminPowerTools.load());
+		obj.insert(u"forwardProEnabled"_q, _forwardProEnabled.load());
+		obj.insert(u"deleteForEveryoneDefault"_q, _deleteForEveryoneDefault.load());
+		obj.insert(u"autoScheduleSlowMode"_q, _autoScheduleSlowMode.load());
+		obj.insert(u"localChatAliases"_q, _localChatAliases.load());
+		obj.insert(u"localPinsEnabled"_q, _localPinsEnabled.load());
+		obj.insert(u"developerPowerTools"_q, _developerPowerTools.load());
+		obj.insert(u"sendPhotosUncompressed"_q, _sendPhotosUncompressed.load());
+		obj.insert(u"highQualityPhotos"_q, _highQualityPhotos.load());
+		obj.insert(u"messageShotEnabled"_q, _messageShotEnabled.load());
+		obj.insert(u"wideBubbles"_q, _wideBubbles.load());
+		obj.insert(u"winBackdropMode"_q, _winBackdropMode.load());
+		obj.insert(u"externalVideoPlayer"_q, _externalVideoPlayer);
+		obj.insert(u"customTranslatorEnabled"_q, _customTranslatorEnabled.load());
+		obj.insert(u"translatorProvider"_q, _translatorProvider.load());
+		obj.insert(u"translatorTargetLang"_q, _translatorTargetLang);
+		obj.insert(u"translatorEndpoint"_q, _translatorEndpoint);
+		obj.insert(u"byokTranscriptionEnabled"_q, _byokTranscriptionEnabled.load());
+		obj.insert(u"byokSummarizerEnabled"_q, _byokSummarizerEnabled.load());
+		obj.insert(u"byokEndpoint"_q, _byokEndpoint);
+		obj.insert(u"byokModel"_q, _byokModel);
+		obj.insert(u"byokWhisperEndpoint"_q, _byokWhisperEndpoint);
+		obj.insert(u"byokWhisperModel"_q, _byokWhisperModel);
 	}
 	return QJsonDocument(obj).toJson(QJsonDocument::Indented);
 }
@@ -435,6 +646,63 @@ bool Settings::importFromJson(const QByteArray &data) {
 		readBool(QLatin1String("muteBots"), _muteBots);
 		readBool(QLatin1String("checkSafeGramUpdates"), _checkSafeGramUpdates);
 		readBool(QLatin1String("minimalLogging"), _minimalLogging);
+		readBool(QLatin1String("stripUrlTrackers"), _stripUrlTrackers);
+		readBool(QLatin1String("phishingLinkWarning"), _phishingLinkWarning);
+		readBool(QLatin1String("pasteSecretWarning"), _pasteSecretWarning);
+		readBool(QLatin1String("stripUploadMetadata"), _stripUploadMetadata);
+		readBool(QLatin1String("anonymousFilenames"), _anonymousFilenames);
+		readBool(QLatin1String("forceRelayCalls"), _forceRelayCalls);
+		readBool(QLatin1String("confirmBeforeSendMedia"), _confirmBeforeSendMedia);
+		readBool(QLatin1String("hiddenChatsVaultEnabled"), _hiddenChatsVaultEnabled);
+		readBool(QLatin1String("regexFiltersEnabled"), _regexFiltersEnabled);
+		readBool(QLatin1String("zalgoFilter"), _zalgoFilter);
+		readBool(QLatin1String("hideBlockedInGroups"), _hideBlockedInGroups);
+		readBool(QLatin1String("autoMuteOnJoin"), _autoMuteOnJoin);
+		readBool(QLatin1String("adminPowerTools"), _adminPowerTools);
+		readBool(QLatin1String("forwardProEnabled"), _forwardProEnabled);
+		readBool(QLatin1String("deleteForEveryoneDefault"), _deleteForEveryoneDefault);
+		readBool(QLatin1String("autoScheduleSlowMode"), _autoScheduleSlowMode);
+		readBool(QLatin1String("localChatAliases"), _localChatAliases);
+		readBool(QLatin1String("localPinsEnabled"), _localPinsEnabled);
+		readBool(QLatin1String("developerPowerTools"), _developerPowerTools);
+		readBool(QLatin1String("sendPhotosUncompressed"), _sendPhotosUncompressed);
+		readBool(QLatin1String("highQualityPhotos"), _highQualityPhotos);
+		readBool(QLatin1String("messageShotEnabled"), _messageShotEnabled);
+		readBool(QLatin1String("wideBubbles"), _wideBubbles);
+		readBool(QLatin1String("customTranslatorEnabled"), _customTranslatorEnabled);
+		readBool(QLatin1String("byokTranscriptionEnabled"), _byokTranscriptionEnabled);
+		readBool(QLatin1String("byokSummarizerEnabled"), _byokSummarizerEnabled);
+		if (obj.value(u"winBackdropMode"_q).isDouble()) {
+			_winBackdropMode.store(std::clamp(
+				obj.value(u"winBackdropMode"_q).toInt(), 0, 2));
+		}
+		if (obj.value(u"translatorProvider"_q).isDouble()) {
+			_translatorProvider.store(std::clamp(
+				obj.value(u"translatorProvider"_q).toInt(), 0, 3));
+		}
+		if (obj.value(u"externalVideoPlayer"_q).isString()) {
+			_externalVideoPlayer = obj.value(u"externalVideoPlayer"_q).toString().trimmed();
+		}
+		if (obj.value(u"translatorTargetLang"_q).isString()) {
+			const auto t = obj.value(u"translatorTargetLang"_q).toString().trimmed().left(12);
+			if (!t.isEmpty()) _translatorTargetLang = t;
+		}
+		if (obj.value(u"translatorEndpoint"_q).isString()) {
+			_translatorEndpoint = obj.value(u"translatorEndpoint"_q).toString().trimmed();
+		}
+		if (obj.value(u"byokEndpoint"_q).isString()) {
+			_byokEndpoint = obj.value(u"byokEndpoint"_q).toString().trimmed();
+		}
+		if (obj.value(u"byokModel"_q).isString()) {
+			_byokModel = obj.value(u"byokModel"_q).toString().trimmed();
+		}
+		if (obj.value(u"byokWhisperEndpoint"_q).isString()) {
+			_byokWhisperEndpoint = obj.value(u"byokWhisperEndpoint"_q).toString().trimmed();
+		}
+		if (obj.value(u"byokWhisperModel"_q).isString()) {
+			const auto t = obj.value(u"byokWhisperModel"_q).toString().trimmed();
+			if (!t.isEmpty()) _byokWhisperModel = t;
+		}
 
 		if (obj.value(u"archiveRetentionDays"_q).isDouble()) {
 			_archiveRetentionDays.store(NormalizeRetentionDays(

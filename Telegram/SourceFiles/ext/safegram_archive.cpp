@@ -81,6 +81,62 @@ void SecureClear(QByteArray &buf) {
 	return !until || (until > now);
 }
 
+[[nodiscard]] QString HashPinPbkdf2(const QString &pin) {
+	if (pin.isEmpty()) {
+		return QString();
+	}
+	unsigned char salt[16];
+	base::RandomFill(salt, sizeof(salt));
+	unsigned char dk[32];
+	const auto utf8 = pin.toUtf8();
+	const auto ok = PKCS5_PBKDF2_HMAC(
+		utf8.constData(),
+		utf8.size(),
+		salt,
+		sizeof(salt),
+		200000,
+		EVP_sha256(),
+		sizeof(dk),
+		dk);
+	if (ok != 1) {
+		return QString();
+	}
+	const auto out = QString::fromLatin1(
+		QByteArray(reinterpret_cast<const char*>(salt), sizeof(salt)).toHex())
+		+ ':'
+		+ QString::fromLatin1(
+			QByteArray(reinterpret_cast<const char*>(dk), sizeof(dk)).toHex());
+	OPENSSL_cleanse(dk, sizeof(dk));
+	return out;
+}
+
+[[nodiscard]] bool VerifyPinPbkdf2(const QString &pin, const QString &stored) {
+	const auto parts = stored.split(':');
+	if (parts.size() != 2 || pin.isEmpty()) {
+		return false;
+	}
+	const auto salt = QByteArray::fromHex(parts[0].toLatin1());
+	const auto expected = QByteArray::fromHex(parts[1].toLatin1());
+	if (salt.size() != 16 || expected.size() != 32) {
+		return false;
+	}
+	unsigned char dk[32];
+	const auto utf8 = pin.toUtf8();
+	const auto ok = PKCS5_PBKDF2_HMAC(
+		utf8.constData(),
+		utf8.size(),
+		reinterpret_cast<const unsigned char*>(salt.constData()),
+		salt.size(),
+		200000,
+		EVP_sha256(),
+		sizeof(dk),
+		dk);
+	const auto match = (ok == 1)
+		&& (CRYPTO_memcmp(dk, expected.constData(), sizeof(dk)) == 0);
+	OPENSSL_cleanse(dk, sizeof(dk));
+	return match;
+}
+
 #ifdef Q_OS_WIN
 bool UnprotectKeyWin(const QByteArray &protectedKey, QByteArray &outRawKey) {
 	DATA_BLOB input{};
@@ -727,6 +783,58 @@ void ArchiveStore::load() {
 					until);
 			}
 		}
+
+		for (const auto &v : root.value(u"vaultPeers"_q).toArray()) {
+			const auto o = v.toObject();
+			const auto a = o.value(u"a"_q).toString().toULongLong();
+			const auto p = o.value(u"p"_q).toString().toULongLong();
+			if (p != 0) {
+				_vaultPeers.insert(AccountPeerKey{ a, p });
+			}
+		}
+		_vaultPinHash = root.value(u"vaultPin"_q).toString();
+		_duressPinHash = root.value(u"duressPin"_q).toString();
+
+		_regexFilters.clear();
+		for (const auto &v : root.value(u"filters"_q).toArray()) {
+			const auto o = v.toObject();
+			const auto pat = o.value(u"p"_q).toString();
+			if (!pat.isEmpty()) {
+				_regexFilters.push_back({
+					.pattern = pat,
+					.action = std::clamp(o.value(u"act"_q).toInt(0), 0, 2),
+					.enabled = o.value(u"en"_q).toBool(true),
+				});
+			}
+		}
+
+		for (const auto &v : root.value(u"aliases"_q).toArray()) {
+			const auto o = v.toObject();
+			const auto a = o.value(u"a"_q).toString().toULongLong();
+			const auto p = o.value(u"p"_q).toString().toULongLong();
+			if (p != 0) {
+				_aliases[AccountPeerKey{ a, p }] = {
+					.alias = o.value(u"al"_q).toString(),
+					.note = o.value(u"nt"_q).toString(),
+				};
+			}
+		}
+
+		for (const auto &v : root.value(u"localPins"_q).toArray()) {
+			const auto o = v.toObject();
+			const auto a = o.value(u"a"_q).toString().toULongLong();
+			const auto p = o.value(u"p"_q).toString().toULongLong();
+			if (p != 0) {
+				_localPins.insert(AccountPeerKey{ a, p });
+			}
+		}
+
+		const auto secObj = root.value(u"secrets"_q).toObject();
+		for (auto it = secObj.begin(); it != secObj.end(); ++it) {
+			if (it.value().isString()) {
+				_secrets[it.key()] = it.value().toString();
+			}
+		}
 	}
 	pruneExpired(Settings::Instance().archiveRetentionDays());
 	if (needsMigrationFlush) {
@@ -853,6 +961,62 @@ void ArchiveStore::flushNow() {
 			mutesArr.append(o);
 		}
 		root.insert(u"localMutes"_q, mutesArr);
+
+		QJsonArray vaultArr;
+		for (const auto &key : _vaultPeers) {
+			QJsonObject o;
+			o.insert(u"a"_q, QString::number(key.accountId));
+			o.insert(u"p"_q, QString::number(key.peerId));
+			vaultArr.append(o);
+		}
+		root.insert(u"vaultPeers"_q, vaultArr);
+		if (!_vaultPinHash.isEmpty()) {
+			root.insert(u"vaultPin"_q, _vaultPinHash);
+		}
+		if (!_duressPinHash.isEmpty()) {
+			root.insert(u"duressPin"_q, _duressPinHash);
+		}
+
+		QJsonArray filtersArr;
+		for (const auto &rule : _regexFilters) {
+			QJsonObject o;
+			o.insert(u"p"_q, rule.pattern);
+			o.insert(u"act"_q, rule.action);
+			o.insert(u"en"_q, rule.enabled);
+			filtersArr.append(o);
+		}
+		root.insert(u"filters"_q, filtersArr);
+
+		QJsonArray aliasesArr;
+		for (const auto &[key, val] : _aliases) {
+			if (val.alias.isEmpty() && val.note.isEmpty()) {
+				continue;
+			}
+			QJsonObject o;
+			o.insert(u"a"_q, QString::number(key.accountId));
+			o.insert(u"p"_q, QString::number(key.peerId));
+			o.insert(u"al"_q, val.alias);
+			o.insert(u"nt"_q, val.note);
+			aliasesArr.append(o);
+		}
+		root.insert(u"aliases"_q, aliasesArr);
+
+		QJsonArray pinsArr;
+		for (const auto &key : _localPins) {
+			QJsonObject o;
+			o.insert(u"a"_q, QString::number(key.accountId));
+			o.insert(u"p"_q, QString::number(key.peerId));
+			pinsArr.append(o);
+		}
+		root.insert(u"localPins"_q, pinsArr);
+
+		QJsonObject secObj;
+		for (const auto &[k, v] : _secrets) {
+			if (!v.isEmpty()) {
+				secObj.insert(k, v);
+			}
+		}
+		root.insert(u"secrets"_q, secObj);
 
 		migratedFromLegacy = _migratedFromLegacy;
 		_dirty = false;
@@ -1221,6 +1385,267 @@ void ArchiveStore::importLegacyLocalMutes(
 	}
 }
 
+bool ArchiveStore::isPeerHiddenInVault(uint64 accountId, uint64 peerId) const {
+	ensureLoaded();
+	std::lock_guard<std::mutex> lock(_mutex);
+	return _vaultPeers.contains(AccountPeerKey{ accountId, peerId });
+}
+
+void ArchiveStore::togglePeerInVault(uint64 accountId, uint64 peerId) {
+	ensureLoaded();
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		if (_decryptFailed) {
+			return;
+		}
+		const auto key = AccountPeerKey{ accountId, peerId };
+		if (_vaultPeers.contains(key)) {
+			_vaultPeers.erase(key);
+		} else {
+			_vaultPeers.insert(key);
+		}
+		_dirty = true;
+	}
+	scheduleFlush();
+	notifyChanged();
+}
+
+std::vector<AccountPeerKey> ArchiveStore::vaultPeers(uint64 accountId) const {
+	ensureLoaded();
+	std::vector<AccountPeerKey> out;
+	std::lock_guard<std::mutex> lock(_mutex);
+	for (const auto &k : _vaultPeers) {
+		if (k.accountId == accountId) {
+			out.push_back(k);
+		}
+	}
+	return out;
+}
+
+bool ArchiveStore::isVaultUnlocked() const {
+	return _vaultUnlocked.load(std::memory_order_acquire);
+}
+
+void ArchiveStore::lockVault() {
+	if (_vaultUnlocked.exchange(false, std::memory_order_acq_rel)) {
+		notifyChanged();
+	}
+}
+
+bool ArchiveStore::hasVaultPin() const {
+	ensureLoaded();
+	std::lock_guard<std::mutex> lock(_mutex);
+	return !_vaultPinHash.isEmpty();
+}
+
+bool ArchiveStore::setVaultPin(const QString &pin) {
+	ensureLoaded();
+	const auto hashed = HashPinPbkdf2(pin);
+	if (hashed.isEmpty()) {
+		return false;
+	}
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		if (_decryptFailed) {
+			return false;
+		}
+		_vaultPinHash = hashed;
+		_dirty = true;
+	}
+	scheduleFlush();
+	notifyChanged();
+	return true;
+}
+
+void ArchiveStore::clearVaultPin() {
+	ensureLoaded();
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		_vaultPinHash.clear();
+		_dirty = true;
+	}
+	_vaultUnlocked.store(false, std::memory_order_release);
+	scheduleFlush();
+	notifyChanged();
+}
+
+bool ArchiveStore::hasDuressPin() const {
+	ensureLoaded();
+	std::lock_guard<std::mutex> lock(_mutex);
+	return !_duressPinHash.isEmpty();
+}
+
+bool ArchiveStore::setDuressPin(const QString &pin) {
+	ensureLoaded();
+	const auto hashed = HashPinPbkdf2(pin);
+	if (hashed.isEmpty()) {
+		return false;
+	}
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		if (_decryptFailed) {
+			return false;
+		}
+		_duressPinHash = hashed;
+		_dirty = true;
+	}
+	scheduleFlush();
+	notifyChanged();
+	return true;
+}
+
+void ArchiveStore::clearDuressPin() {
+	ensureLoaded();
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		_duressPinHash.clear();
+		_dirty = true;
+	}
+	scheduleFlush();
+	notifyChanged();
+}
+
+ArchiveStore::PinCheckResult ArchiveStore::checkVaultPin(const QString &pin) {
+	ensureLoaded();
+	QString duressHash;
+	QString vaultHash;
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		duressHash = _duressPinHash;
+		vaultHash = _vaultPinHash;
+	}
+	if (!duressHash.isEmpty() && VerifyPinPbkdf2(pin, duressHash)) {
+		return PinCheckResult::DuressTriggered;
+	}
+	if (!vaultHash.isEmpty() && VerifyPinPbkdf2(pin, vaultHash)) {
+		_vaultUnlocked.store(true, std::memory_order_release);
+		notifyChanged();
+		return PinCheckResult::Unlocked;
+	}
+	return PinCheckResult::Invalid;
+}
+
+std::vector<RegexFilterRule> ArchiveStore::regexFilters() const {
+	ensureLoaded();
+	std::lock_guard<std::mutex> lock(_mutex);
+	return _regexFilters;
+}
+
+void ArchiveStore::setRegexFilters(std::vector<RegexFilterRule> rules) {
+	ensureLoaded();
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		if (_decryptFailed) {
+			return;
+		}
+		_regexFilters = std::move(rules);
+		_dirty = true;
+	}
+	scheduleFlush();
+	notifyChanged();
+}
+
+QString ArchiveStore::peerAlias(uint64 accountId, uint64 peerId) const {
+	ensureLoaded();
+	std::lock_guard<std::mutex> lock(_mutex);
+	const auto it = _aliases.find(AccountPeerKey{ accountId, peerId });
+	return (it != _aliases.end()) ? it->second.alias : QString();
+}
+
+QString ArchiveStore::peerNote(uint64 accountId, uint64 peerId) const {
+	ensureLoaded();
+	std::lock_guard<std::mutex> lock(_mutex);
+	const auto it = _aliases.find(AccountPeerKey{ accountId, peerId });
+	return (it != _aliases.end()) ? it->second.note : QString();
+}
+
+void ArchiveStore::setPeerAliasAndNote(
+		uint64 accountId,
+		uint64 peerId,
+		const QString &alias,
+		const QString &note) {
+	ensureLoaded();
+	const auto a = alias.trimmed().left(64);
+	const auto n = note.trimmed().left(500);
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		if (_decryptFailed) {
+			return;
+		}
+		const auto key = AccountPeerKey{ accountId, peerId };
+		if (a.isEmpty() && n.isEmpty()) {
+			_aliases.erase(key);
+		} else {
+			_aliases[key] = { .alias = a, .note = n };
+		}
+		_dirty = true;
+	}
+	scheduleFlush();
+	notifyChanged();
+}
+
+bool ArchiveStore::isLocallyPinned(uint64 accountId, uint64 peerId) const {
+	ensureLoaded();
+	std::lock_guard<std::mutex> lock(_mutex);
+	return _localPins.contains(AccountPeerKey{ accountId, peerId });
+}
+
+void ArchiveStore::toggleLocalPin(uint64 accountId, uint64 peerId) {
+	ensureLoaded();
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		if (_decryptFailed) {
+			return;
+		}
+		const auto key = AccountPeerKey{ accountId, peerId };
+		if (_localPins.contains(key)) {
+			_localPins.erase(key);
+		} else {
+			_localPins.insert(key);
+		}
+		_dirty = true;
+	}
+	scheduleFlush();
+	notifyChanged();
+}
+
+std::vector<AccountPeerKey> ArchiveStore::localPins(uint64 accountId) const {
+	ensureLoaded();
+	std::vector<AccountPeerKey> out;
+	std::lock_guard<std::mutex> lock(_mutex);
+	for (const auto &k : _localPins) {
+		if (k.accountId == accountId) {
+			out.push_back(k);
+		}
+	}
+	return out;
+}
+
+QString ArchiveStore::secretValue(const QString &name) const {
+	ensureLoaded();
+	std::lock_guard<std::mutex> lock(_mutex);
+	const auto it = _secrets.find(name);
+	return (it != _secrets.end()) ? it->second : QString();
+}
+
+void ArchiveStore::setSecretValue(const QString &name, const QString &value) {
+	ensureLoaded();
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		if (_decryptFailed) {
+			return;
+		}
+		if (value.isEmpty()) {
+			_secrets.erase(name);
+		} else {
+			_secrets[name] = value;
+		}
+		_dirty = true;
+	}
+	scheduleFlush();
+	notifyChanged();
+}
+
 void ArchiveStore::pruneExpired(int retentionDays) {
 	if (retentionDays <= 0) {
 		return;
@@ -1275,6 +1700,14 @@ void ArchiveStore::wipeAll() {
 		_edits.clear();
 		_bookmarks.clear();
 		_excludedPeers.clear();
+		_vaultPeers.clear();
+		_vaultPinHash.clear();
+		_duressPinHash.clear();
+		_regexFilters.clear();
+		_aliases.clear();
+		_localPins.clear();
+		_secrets.clear();
+		_vaultUnlocked.store(false, std::memory_order_release);
 		_decryptFailed = false;
 		_migratedFromLegacy = false;
 		hasRemainingMutes = !_localMutes.empty();

@@ -12,6 +12,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/random.h"
 #include "base/unixtime.h"
 #include "boxes/abstract_box.h"
+#include "ext/safegram_privacy.h"
+#include "ext/safegram_settings.h"
 #include "boxes/premium_limits_box.h"
 #include "boxes/send_files_box.h"
 #include "core/application.h"
@@ -167,7 +169,10 @@ struct PreparedFileThumbnail {
 		QImage &full,
 		const QByteArray &bytes,
 		const QByteArray &format) {
+	const auto &sg = SafeGram::Settings::Instance();
 	if (!bytes.isEmpty()
+		&& !sg.stripUploadMetadata()
+		&& !sg.highQualityPhotos()
 		&& (bytes.size()
 			<= full.width() * full.height() * kRecompressAfterBpp / 8)
 		&& (format == u"jpeg"_q)) {
@@ -184,7 +189,7 @@ struct PreparedFileThumbnail {
 	auto result = QByteArray();
 	QBuffer buffer(&result);
 	QImageWriter writer(&buffer, "JPEG");
-	writer.setQuality(87);
+	writer.setQuality(sg.highQualityPhotos() ? 96 : 87);
 	writer.setProgressiveScanWrite(true);
 	writer.write(full);
 	buffer.close();
@@ -932,6 +937,20 @@ void FileLoadTask::process(ProcessArgs &&args) {
 			}
 			fullimage = Images::Opaque(std::move(fullimage));
 			fullimagebytes = fullimageformat = QByteArray();
+		}
+	}
+	if (SafeGram::Settings::Instance().stripUploadMetadata()
+		&& _type == SendMediaType::File
+		&& (filemime.compare(u"image/jpeg"_q, Qt::CaseInsensitive) == 0)
+		&& !_content.isEmpty()) {
+		_content = SafeGram::StripJpegMetadata(_content);
+		filesize = _content.size();
+	}
+	if (SafeGram::Settings::Instance().anonymousFilenames()) {
+		const auto baseName = _displayName.isEmpty() ? filename : _displayName;
+		filename = SafeGram::AnonymizeFilename(baseName, filemime);
+		if (!_displayName.isEmpty()) {
+			_displayName = filename;
 		}
 	}
 	_result->filesize = std::min(

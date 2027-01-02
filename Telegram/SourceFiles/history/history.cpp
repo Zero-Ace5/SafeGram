@@ -12,6 +12,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_text_entities.h"
 #include "api/api_updates.h"
 #include "apiwrap.h"
+#include "ext/safegram_archive.h"
+#include "ext/safegram_settings.h"
 #include "base/options.h"
 #include "base/unixtime.h"
 #include "calls/calls_instance.h"
@@ -3485,6 +3487,13 @@ bool History::trackUnreadMessages() const {
 }
 
 bool History::shouldBeInChatList() const {
+	if (SafeGram::Settings::Instance().hiddenChatsVaultEnabled()
+		&& !SafeGram::ArchiveStore::Instance().isVaultUnlocked()
+		&& SafeGram::ArchiveStore::Instance().isPeerHiddenInVault(
+			session().userId().bare,
+			peer->id.value)) {
+		return false;
+	}
 	if (peer->migrateTo() || !folderKnown()) {
 		return false;
 	} else if (const auto community = peer->asChannel()

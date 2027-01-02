@@ -7,6 +7,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/window_peer_menu.h"
 
+#include "ext/safegram_ai.h"
+#include "ext/safegram_archive.h"
+#include "ext/safegram_filters.h"
+#include "ext/safegram_privacy.h"
 #include "ext/safegram_settings.h"
 
 #include "api/api_blocked_peers.h"
@@ -707,6 +711,78 @@ void Filler::addToggleMuteSubmenu(bool addSeparator) {
 	if (SafeGram::Settings::Instance().localMuteEnabled()) {
 		PeerMenuAddLocalMuteSubmenuAction(_controller, _thread, _addAction);
 		added = true;
+	}
+	const auto &sg = SafeGram::Settings::Instance();
+	const auto sgAccountId = _thread->session().userId().bare;
+	const auto sgPeer = _thread->peer();
+	const auto sgPeerId = sgPeer->id.value;
+	const auto sgCtrl = _controller;
+	if (sg.localChatAliases()) {
+		_addAction(
+			u"Local Alias & Note"_q,
+			[=] { SafeGram::ShowEditAliasBox(sgCtrl, sgPeer); },
+			&st::menuIconEdit);
+		added = true;
+	}
+	if (sg.localPinsEnabled()) {
+		const auto pinned = SafeGram::ArchiveStore::Instance().isLocallyPinned(
+			sgAccountId,
+			sgPeerId);
+		_addAction(
+			pinned ? u"Unpin Locally"_q : u"Pin Locally"_q,
+			[=] {
+				SafeGram::ArchiveStore::Instance().toggleLocalPin(
+					sgAccountId,
+					sgPeerId);
+				sgCtrl->showToast(pinned
+					? u"Removed from Local Pins."_q
+					: u"Pinned locally in SafeGram."_q);
+			},
+			pinned ? &st::menuIconUnpin : &st::menuIconPin);
+		added = true;
+	}
+	if (sg.hiddenChatsVaultEnabled()) {
+		const auto hidden = SafeGram::ArchiveStore::Instance().isPeerHiddenInVault(
+			sgAccountId,
+			sgPeerId);
+		_addAction(
+			hidden ? u"Remove from PIN Vault"_q : u"Hide in PIN Vault"_q,
+			[=] {
+				SafeGram::ArchiveStore::Instance().togglePeerInVault(
+					sgAccountId,
+					sgPeerId);
+				SafeGram::RefreshVaultDialogVisibility();
+				sgCtrl->showToast(hidden
+					? u"Chat restored from PIN Vault."_q
+					: u"Chat hidden in SafeGram PIN Vault."_q);
+			},
+			&st::menuIconLock);
+		added = true;
+	}
+	if (sg.byokSummarizerEnabled()) {
+		if (const auto history = _thread->asHistory()) {
+			_addAction(
+				u"Summarize Chat (BYOK AI)"_q,
+				[=] { SafeGram::ShowByokSummarizeChatBox(sgCtrl, history); },
+				&st::menuIconChatBubble);
+			added = true;
+		}
+	}
+	if (sg.adminPowerTools()) {
+		if (const auto channel = sgPeer->asChannel()) {
+			if (channel->hasAdminRights() || channel->amCreator()) {
+				_addAction(
+					u"Group / Channel Admins"_q,
+					[=] {
+						ParticipantsBoxController::Start(
+							sgCtrl,
+							channel,
+							ParticipantsBoxController::Role::Admins);
+					},
+					&st::menuIconAdmin);
+				added = true;
+			}
+		}
 	}
 	if (added && addSeparator) {
 		_addAction(PeerMenuCallback::Args{ .isSeparator = true });

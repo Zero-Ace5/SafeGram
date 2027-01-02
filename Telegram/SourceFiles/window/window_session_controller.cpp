@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/add_contact_box.h"
 #include "boxes/delete_messages_box.h"
 #include "boxes/star_gift_auction_box.h"
+#include "ext/safegram_media.h"
 #include "ext/safegram_settings.h"
 #include "ext/safegram_updater.h"
 #include "history/view/reactions/history_view_reactions.h"
@@ -2160,6 +2161,10 @@ void SessionController::init() {
 	}, lifetime());
 	setupShortcuts();
 	setupScreenshotProtection();
+
+	if (const auto backdrop = SafeGram::Settings::Instance().winBackdropMode()) {
+		SafeGram::ApplyWindowsBackdrop(widget().get(), backdrop);
+	}
 
 	static auto checkedSafeGramUpdates = false;
 	if (!checkedSafeGramUpdates

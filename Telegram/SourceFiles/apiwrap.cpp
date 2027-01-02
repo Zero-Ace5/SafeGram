@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_authorizations.h"
 #include "api/api_blocked_peers.h"
 #include "api/api_bot_info.h"
+#include "ext/safegram_settings.h"
 #include "api/api_chat_invite.h"
 #include "api/api_chat_links.h"
 #include "api/api_chat_participants.h"
@@ -2073,6 +2074,11 @@ void ApiWrap::joinChannel(
 				result,
 				[=](const MTPUpdates &updates) {
 					applyUpdates(updates);
+					if (SafeGram::Settings::Instance().autoMuteOnJoin()) {
+						session().data().notifySettings().update(
+							channel,
+							{ .forever = true });
+					}
 					if (news) {
 						chatParticipants().requestSelf(channel);
 					} else {

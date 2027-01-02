@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/premium_limits_box.h"
 #include "boxes/premium_preview_box.h"
 #include "boxes/send_credits_box.h"
+#include "ext/safegram_settings.h"
 #include "boxes/send_files_box_reply_header.h"
 #include "boxes/send_gif_with_caption_box.h"
 #include "chat_helpers/emoji_pack_source.h"
@@ -2276,6 +2277,12 @@ void SendFilesBox::refreshControls(bool initial) {
 }
 
 void SendFilesBox::setupSendWayControls() {
+	if (SafeGram::Settings::Instance().sendPhotosUncompressed()
+		&& _sendWay.current().sendImagesAsPhotos()) {
+		auto way = _sendWay.current();
+		way.setSendImagesAsPhotos(false);
+		_sendWay = way;
+	}
 	const auto onlyOne = (_limits & SendFilesAllow::OnlyOne);
 	const auto groupFilesFirst = (_list.hasGroupOption(onlyOne)
 			&& (_list.overrideGroupFiles
