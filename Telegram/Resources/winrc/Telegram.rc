@@ -60,11 +60,13 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "Telegram FZ-LLC"
-            VALUE "FileDescription", "Telegram Desktop"
+            VALUE "CompanyName", "SafeGram"
+            VALUE "FileDescription", "SafeGram"
             VALUE "FileVersion", "7.5.4.0"
-            VALUE "LegalCopyright", "Copyright (C) 2014-2026"
-            VALUE "ProductName", "Telegram Desktop"
+            VALUE "InternalName", "SafeGram"
+            VALUE "LegalCopyright", "Copyright (C) 2014-2026 Telegram Desktop & SafeGram Contributors"
+            VALUE "OriginalFilename", "SafeGram.exe"
+            VALUE "ProductName", "SafeGram"
             VALUE "ProductVersion", "7.5.4.0"
         END
     END

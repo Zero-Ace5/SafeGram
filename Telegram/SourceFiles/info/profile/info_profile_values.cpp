@@ -175,7 +175,7 @@ rpl::producer<TextWithEntities> PhoneWithSpoilerValue(
 			SafeGram::Settings::Instance().streamerModeValue()
 		) | rpl::map([](const TextWithEntities &phone, bool streamer) {
 			return streamer
-				? Ui::Text::Wrapped(phone, EntityType::Spoiler)
+				? TextWithEntities{ u"••• ••• ••••"_q }
 				: phone;
 		});
 	}
@@ -189,7 +189,10 @@ rpl::producer<TextWithEntities> PhoneWithSpoilerValue(
 			bool hidden,
 			bool sgHide,
 			bool streamer) {
-		return (hidden || sgHide || streamer)
+		if (streamer) {
+			return TextWithEntities{ u"••• ••• ••••"_q };
+		}
+		return (hidden || sgHide)
 			? Ui::Text::Wrapped(phone, EntityType::Spoiler)
 			: phone;
 	});

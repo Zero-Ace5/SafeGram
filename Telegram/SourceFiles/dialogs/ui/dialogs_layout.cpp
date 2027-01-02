@@ -18,6 +18,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_saved_sublist.h"
 #include "data/data_session.h"
 #include "data/data_thread.h"
+#include "ext/safegram_settings.h"
 #include "data/data_user.h"
 #include "dialogs/ui/dialogs_video_userpic.h"
 #include "dialogs/dialogs_list.h"
@@ -1253,6 +1254,18 @@ void RowPainter::Paint(
 			texttop,
 			availableWidth,
 			st::dialogsTextFont->height);
+		const auto &sg = SafeGram::Settings::Instance();
+		if (sg.streamerMode() && sg.streamerHidePreviews()) {
+			p.setFont(st::dialogsTextFont);
+			p.setPen(color->p);
+			p.drawText(
+				rect,
+				Qt::AlignLeft | Qt::AlignVCenter,
+				st::dialogsTextFont->elided(
+					u"Hidden (Streamer Mode)"_q,
+					rect.width()));
+			return;
+		}
 		const auto actionWasPainted = ShowSendActionInDialogs(thread)
 			? thread->sendActionPainter()->paint(
 				p,

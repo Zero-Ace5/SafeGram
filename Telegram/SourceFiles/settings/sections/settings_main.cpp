@@ -329,9 +329,10 @@ void Cover::refreshNameGeometry(int newWidth) {
 }
 
 void Cover::updatePhoneText() {
-	if (_user->session().settings().phoneNumberHidden()
-		|| SafeGram::Settings::Instance().hidePhoneNumber()
-		|| SafeGram::Settings::Instance().streamerMode()) {
+	if (SafeGram::Settings::Instance().streamerMode()) {
+		_phone->setText(u"••• ••• ••••"_q);
+	} else if (_user->session().settings().phoneNumberHidden()
+		|| SafeGram::Settings::Instance().hidePhoneNumber()) {
 		_phone->setMarkedText(
 			Ui::Text::Wrapped({ _phoneText }, EntityType::Spoiler));
 	} else {

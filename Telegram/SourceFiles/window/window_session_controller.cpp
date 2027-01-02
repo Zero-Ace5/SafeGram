@@ -17,6 +17,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/add_contact_box.h"
 #include "boxes/delete_messages_box.h"
 #include "boxes/star_gift_auction_box.h"
+#include "ext/safegram_settings.h"
+#include "ext/safegram_updater.h"
 #include "history/view/reactions/history_view_reactions.h"
 #include "history/history.h"
 #include "history/history_item.h"
@@ -2158,6 +2160,13 @@ void SessionController::init() {
 	}, lifetime());
 	setupShortcuts();
 	setupScreenshotProtection();
+
+	static auto checkedSafeGramUpdates = false;
+	if (!checkedSafeGramUpdates
+		&& SafeGram::Settings::Instance().checkSafeGramUpdates()) {
+		checkedSafeGramUpdates = true;
+		SafeGram::CheckForUpdates(this, true);
+	}
 }
 
 void SessionController::setupScreenshotProtection() {
@@ -2171,6 +2180,16 @@ void SessionController::setupScreenshotProtection() {
 				| rpl::map(!rpl::mappers::_1))
 			: (rpl::single(false) | rpl::type_erased);
 	}) | rpl::flatten_latest(), lifetime());
+
+	Core::App().screenshotProtection().addContentReason(
+		widget(),
+		rpl::combine(
+			SafeGram::Settings::Instance().streamerModeValue(),
+			SafeGram::Settings::Instance().streamerCaptureBlockValue()
+		) | rpl::map([](bool streamer, bool captureBlock) {
+			return streamer && captureBlock;
+		}),
+		lifetime());
 }
 
 void SessionController::setupShortcuts() {

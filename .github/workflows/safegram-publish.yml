@@ -7,22 +7,21 @@ on:
         description: 'Completed SafeGram Windows x64 Release workflow run ID'
         type: string
         required: true
-        default: '52119232875'
       tag:
-        description: 'Release tag to create/update (e.g. safegram-v7.5.4-1)'
+        description: 'Release tag to create/update (e.g. safegram-v7.5.4-4)'
         type: string
         required: true
-        default: 'safegram-v7.5.4-1'
 
-permissions:
-  actions: read
-  contents: write
+permissions: {}
 
 jobs:
   publish:
     name: Publish Artifact as GitHub Release
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
 
     steps:
       - name: Validate inputs and fetch build provenance
@@ -102,7 +101,7 @@ jobs:
           - **Build commit:** ``$env:BUILD_SHA`` (``$env:SHORT_SHA``)
           - **Build run:** $env:RUN_URL
           - **Security:** Upstream auto-updater & crash reports disabled at compile time; zero Ghost Mode, zero plugins, zero third-party telemetry.
-          - **Base:** Telegram Desktop v7.5.4 (GPLv3 with OpenSSL exception)
+          - **License:** GNU GPL v3 (with OpenSSL exception)
 
           ### Checksums
           ``````

@@ -53,6 +53,24 @@ public:
 	[[nodiscard]] bool streamerMode() const;
 	void setStreamerMode(bool value);
 
+	[[nodiscard]] bool streamerCaptureBlock() const;
+	void setStreamerCaptureBlock(bool value);
+
+	[[nodiscard]] bool streamerHidePreviews() const;
+	void setStreamerHidePreviews(bool value);
+
+	[[nodiscard]] bool editHistoryDiffs() const;
+	void setEditHistoryDiffs(bool value);
+
+	[[nodiscard]] bool checkSafeGramUpdates() const;
+	void setCheckSafeGramUpdates(bool value);
+
+	[[nodiscard]] bool minimalLogging() const;
+	void setMinimalLogging(bool value);
+
+	[[nodiscard]] QByteArray exportToJson() const;
+	[[nodiscard]] bool importFromJson(const QByteArray &data);
+
 	[[nodiscard]] bool hidePhoneNumber() const;
 	void setHidePhoneNumber(bool value);
 
@@ -119,6 +137,8 @@ public:
 	[[nodiscard]] rpl::producer<> changes() const;
 	[[nodiscard]] rpl::producer<bool> adBlockValue() const;
 	[[nodiscard]] rpl::producer<bool> streamerModeValue() const;
+	[[nodiscard]] rpl::producer<bool> streamerCaptureBlockValue() const;
+	[[nodiscard]] rpl::producer<bool> streamerHidePreviewsValue() const;
 	[[nodiscard]] rpl::producer<bool> hidePhoneNumberValue() const;
 	[[nodiscard]] rpl::producer<bool> hideStoriesValue() const;
 	[[nodiscard]] rpl::producer<bool> showPeerMetadataValue() const;
@@ -152,8 +172,12 @@ private:
 	std::atomic<int> _deletedOpacity = 100;
 	std::atomic<bool> _localMuteEnabled = false;
 	std::atomic<bool> _muteBots = false;
+	std::atomic<bool> _streamerCaptureBlock = false;
+	std::atomic<bool> _streamerHidePreviews = false;
+	std::atomic<bool> _editHistoryDiffs = false;
+	std::atomic<bool> _checkSafeGramUpdates = false;
+	std::atomic<bool> _minimalLogging = false;
 	QString _deletedLabel = u"[Deleted]"_q;
-	std::map<LocalMuteKey, int64> _localMutes;
 
 	rpl::event_stream<> _changes;
 };

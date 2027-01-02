@@ -2469,6 +2469,10 @@ void HistoryItem::applyEdition(HistoryMessageEdition &&edition) {
 	if (!updatingSavedLocalEdit
 		&& isRegular()
 		&& !isLocal()
+		&& !forbidsSaving()
+		&& (ttlDestroyAt() <= 0)
+		&& (history()->peer->messagesTTL() <= 0)
+		&& history()->peer->allowsForwarding()
 		&& SafeGram::Settings::Instance().editHistory()) {
 		const auto &prevText = originalText().text;
 		if (!prevText.isEmpty() && prevText != edition.textWithEntities.text) {

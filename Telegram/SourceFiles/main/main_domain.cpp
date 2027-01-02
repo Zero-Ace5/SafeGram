@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "main/main_domain.h"
 
+#include "ext/safegram_archive.h"
 #include "ext/safegram_settings.h"
 
 #include <algorithm>
@@ -172,6 +173,7 @@ int Domain::activeForStorage() const {
 }
 
 void Domain::resetWithForgottenPasscode() {
+	SafeGram::ArchiveStore::Instance().wipeAll();
 	if (_walletKeyring) {
 		_walletKeyring->clear();
 	}

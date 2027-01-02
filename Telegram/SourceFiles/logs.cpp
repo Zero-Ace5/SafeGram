@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/launcher.h"
 #include "core/update_channel.h"
 #include "core/version.h"
+#include "ext/safegram_settings.h"
 #include "mtproto/facade.h"
 #include "platform/platform_specific.h"
 
@@ -522,6 +523,33 @@ void closeMain() {
 }
 
 void writeMain(const QString &v) {
+	if (!cWorkingDir().isEmpty()
+		&& SafeGram::Settings::Instance().minimalLogging()) {
+		const auto isCritical = v.contains(u"Error"_q, Qt::CaseInsensitive)
+			|| v.contains(u"Fatal"_q, Qt::CaseInsensitive)
+			|| v.contains(u"Crash"_q, Qt::CaseInsensitive)
+			|| v.contains(u"Assert"_q, Qt::CaseInsensitive);
+		if (!isCritical) {
+			const auto isVerboseFingerprint =
+				v.contains(u"OpenAL"_q, Qt::CaseInsensitive)
+				|| v.contains(u"Audio"_q, Qt::CaseInsensitive)
+				|| v.contains(u"Camera"_q, Qt::CaseInsensitive)
+				|| v.contains(u"Bluetooth"_q, Qt::CaseInsensitive)
+				|| v.contains(u"OpenGL"_q, Qt::CaseInsensitive)
+				|| v.contains(u"Direct3D"_q, Qt::CaseInsensitive)
+				|| v.contains(u"D3D11"_q, Qt::CaseInsensitive)
+				|| v.contains(u"QRhi"_q, Qt::CaseInsensitive)
+				|| v.contains(u"ANGLE"_q, Qt::CaseInsensitive)
+				|| v.contains(u"TPM"_q, Qt::CaseInsensitive)
+				|| v.contains(u"AppUserModelID"_q, Qt::CaseInsensitive)
+				|| v.contains(u"Executable dir"_q, Qt::CaseInsensitive)
+				|| v.contains(u"Working dir"_q, Qt::CaseInsensitive)
+				|| v.contains(u"unknownMessageDeleted"_q, Qt::CaseInsensitive);
+			if (isVerboseFingerprint) {
+				return;
+			}
+		}
+	}
 	time_t t = time(NULL);
 	struct tm tm;
 	mylocaltime(&tm, &t);

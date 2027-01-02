@@ -2390,6 +2390,27 @@ void Session::requestItemViewRefresh(not_null<const HistoryItem*> item) {
 	_itemViewRefreshRequest.fire_copy(item);
 }
 
+void Session::refreshAllMessageViews() {
+	auto affected = std::vector<base::weak_ptr<ViewElement>>();
+	for (const auto &[item, views] : _views) {
+		for (const auto &view : views) {
+			view->refreshInBlock();
+			view->setPendingResize();
+			affected.push_back(base::make_weak(view.get()));
+		}
+	}
+	for (const auto &weak : affected) {
+		if (const auto view = weak.get()) {
+			requestViewRepaint(view);
+			if (view->pendingResize()) {
+				requestViewResize(view);
+			} else {
+				notifyViewLayoutChange(view);
+			}
+		}
+	}
+}
+
 rpl::producer<not_null<const HistoryItem*>> Session::itemViewRefreshRequest() const {
 	return _itemViewRefreshRequest.events();
 }
@@ -3467,20 +3488,25 @@ void Session::processMessagesDeleted(
 
 	const auto keepDeleted = [&](not_null<HistoryItem*> item) {
 		const auto &sg = SafeGram::Settings::Instance();
+		const auto peer = item->history()->peer;
 		if (!sg.antiDelete()
 			|| !item->isRegular()
 			|| item->isLocal()
 			|| item->isService()
+			|| item->forbidsSaving()
+			|| (item->ttlDestroyAt() > 0)
+			|| (peer->messagesTTL() > 0)
+			|| !peer->allowsForwarding()
 			|| (item->out() && !sg.antiDeleteOwn())) {
 			return false;
 		}
-		const auto peer = item->history()->peer;
+		const auto accountId = _session->userId().bare;
 		auto &archive = SafeGram::ArchiveStore::Instance();
-		if (archive.isPeerExcluded(peer->id.value)) {
+		if (archive.isPeerExcluded(accountId, peer->id.value)) {
 			return false;
 		}
 		archive.recordDeleted({
-			.accountId = _session->userId().bare,
+			.accountId = accountId,
 			.peerId = peer->id.value,
 			.msgId = item->id.bare,
 			.senderId = item->author()->id.value,
@@ -3527,20 +3553,25 @@ void Session::processNonChannelMessagesDeleted(const QVector<MTPint> &data) {
 	Tgw::ClearNonChannelStorage(_session, data);
 	const auto keepDeleted = [&](not_null<HistoryItem*> item) {
 		const auto &sg = SafeGram::Settings::Instance();
+		const auto peer = item->history()->peer;
 		if (!sg.antiDelete()
 			|| !item->isRegular()
 			|| item->isLocal()
 			|| item->isService()
+			|| item->forbidsSaving()
+			|| (item->ttlDestroyAt() > 0)
+			|| (peer->messagesTTL() > 0)
+			|| !peer->allowsForwarding()
 			|| (item->out() && !sg.antiDeleteOwn())) {
 			return false;
 		}
-		const auto peer = item->history()->peer;
+		const auto accountId = _session->userId().bare;
 		auto &archive = SafeGram::ArchiveStore::Instance();
-		if (archive.isPeerExcluded(peer->id.value)) {
+		if (archive.isPeerExcluded(accountId, peer->id.value)) {
 			return false;
 		}
 		archive.recordDeleted({
-			.accountId = _session->userId().bare,
+			.accountId = accountId,
 			.peerId = peer->id.value,
 			.msgId = item->id.bare,
 			.senderId = item->author()->id.value,

@@ -4,6 +4,7 @@ Licensed under GNU GPL v3.
 */
 #include "ext/safegram_settings.h"
 
+#include "ext/safegram_archive.h"
 #include "settings.h"
 
 #include <QtCore/QDateTime>
@@ -74,76 +75,103 @@ void Settings::ensureLoaded() const {
 }
 
 void Settings::load() {
-	std::lock_guard<std::mutex> lock(_mutex);
-	const auto path = filePath();
-	if (path.isEmpty()) {
-		return;
-	}
-	_loaded.store(true, std::memory_order_release);
-
-	QFile file(path);
-	if (!file.exists() || !file.open(QIODevice::ReadOnly)) {
-		return;
-	}
-	auto parseError = QJsonParseError();
-	const auto doc = QJsonDocument::fromJson(file.readAll(), &parseError);
-	if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
-		return;
-	}
-	const auto obj = doc.object();
-	_adBlock.store(obj.value(u"adBlock"_q).toBool(true));
-	_antiDelete.store(obj.value(u"antiDelete"_q).toBool(true));
-	_antiDeleteOwn.store(obj.value(u"antiDeleteOwn"_q).toBool(false));
-	_editHistory.store(obj.value(u"editHistory"_q).toBool(true));
-	_archiveRetentionDays.store(NormalizeRetentionDays(
-		obj.value(u"archiveRetentionDays"_q).toInt(30)));
-	_streamerMode.store(obj.value(u"streamerMode"_q).toBool(false));
-	_hidePhoneNumber.store(obj.value(u"hidePhoneNumber"_q).toBool(true));
-	_hideStories.store(obj.value(u"hideStories"_q).toBool(false));
-	_disableAutoNextChannel.store(
-		obj.value(u"disableAutoNextChannel"_q).toBool(true));
-	_confirmBeforeCall.store(obj.value(u"confirmBeforeCall"_q).toBool(true));
-	_showSecondsInTime.store(obj.value(u"showSecondsInTime"_q).toBool(false));
-	_showPeerMetadata.store(obj.value(u"showPeerMetadata"_q).toBool(true));
-	_compactBubbles.store(obj.value(u"compactBubbles"_q).toBool(false));
-	_hideClutter.store(obj.value(u"hideClutter"_q).toBool(false));
-	_recentActionsButton.store(
-		obj.value(u"recentActionsButton"_q).toBool(true));
-	_maxAccounts.store(std::clamp(
-		obj.value(u"maxAccounts"_q).toInt(10),
-		kMinAccounts,
-		kMaxAccounts));
-	_deletedOpacity.store(std::clamp(
-		obj.value(u"deletedOpacity"_q).toInt(100),
-		kMinDeletedOpacity,
-		kMaxDeletedOpacity));
-	const auto label = obj.value(u"deletedLabel"_q);
-	if (label.isString()) {
-		_deletedLabel = NormalizeDeletedLabel(label.toString());
-	}
-	_localMuteEnabled.store(obj.value(u"localMuteEnabled"_q).toBool(false));
-	_muteBots.store(obj.value(u"muteBots"_q).toBool(false));
-
-	_localMutes.clear();
-	const auto now = CurrentEpochSecs();
-	for (const auto &value : obj.value(u"localMutes"_q).toArray()) {
-		const auto entry = value.toObject();
-		auto accountOk = false;
-		auto peerOk = false;
-		const auto accountId = entry.value(u"account"_q).toString()
-			.toULongLong(&accountOk);
-		const auto peerId = entry.value(u"peer"_q).toString()
-			.toULongLong(&peerOk);
-		const auto topicRootId = int64(entry.value(u"topic"_q).toInteger(0));
-		const auto until = int64(entry.value(u"until"_q).toInteger(-1));
-		if (accountOk
-			&& peerOk
-			&& peerId
-			&& topicRootId >= 0
-			&& until >= 0
-			&& LocalMuteActive(until, now)) {
-			_localMutes[LocalMuteKey{ accountId, peerId, topicRootId }] = until;
+	std::vector<LocalMuteEntry> legacyMutes;
+	auto stripLegacyMutesFromDisk = false;
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		const auto path = filePath();
+		if (path.isEmpty()) {
+			return;
 		}
+		_loaded.store(true, std::memory_order_release);
+
+		QFile file(path);
+		if (!file.exists() || !file.open(QIODevice::ReadOnly)) {
+			return;
+		}
+		auto parseError = QJsonParseError();
+		const auto doc = QJsonDocument::fromJson(file.readAll(), &parseError);
+		if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+			return;
+		}
+		const auto obj = doc.object();
+		_adBlock.store(obj.value(u"adBlock"_q).toBool(true));
+		_antiDelete.store(obj.value(u"antiDelete"_q).toBool(true));
+		_antiDeleteOwn.store(obj.value(u"antiDeleteOwn"_q).toBool(false));
+		_editHistory.store(obj.value(u"editHistory"_q).toBool(true));
+		_archiveRetentionDays.store(NormalizeRetentionDays(
+			obj.value(u"archiveRetentionDays"_q).toInt(30)));
+		_streamerMode.store(obj.value(u"streamerMode"_q).toBool(false));
+		_hidePhoneNumber.store(obj.value(u"hidePhoneNumber"_q).toBool(true));
+		_hideStories.store(obj.value(u"hideStories"_q).toBool(false));
+		_disableAutoNextChannel.store(
+			obj.value(u"disableAutoNextChannel"_q).toBool(true));
+		_confirmBeforeCall.store(obj.value(u"confirmBeforeCall"_q).toBool(true));
+		_showSecondsInTime.store(obj.value(u"showSecondsInTime"_q).toBool(false));
+		_showPeerMetadata.store(obj.value(u"showPeerMetadata"_q).toBool(true));
+		_compactBubbles.store(obj.value(u"compactBubbles"_q).toBool(false));
+		_hideClutter.store(obj.value(u"hideClutter"_q).toBool(false));
+		_recentActionsButton.store(
+			obj.value(u"recentActionsButton"_q).toBool(true));
+		_maxAccounts.store(std::clamp(
+			obj.value(u"maxAccounts"_q).toInt(10),
+			kMinAccounts,
+			kMaxAccounts));
+		_deletedOpacity.store(std::clamp(
+			obj.value(u"deletedOpacity"_q).toInt(100),
+			kMinDeletedOpacity,
+			kMaxDeletedOpacity));
+		const auto label = obj.value(u"deletedLabel"_q);
+		if (label.isString()) {
+			_deletedLabel = NormalizeDeletedLabel(label.toString());
+		}
+		_localMuteEnabled.store(obj.value(u"localMuteEnabled"_q).toBool(false));
+		_muteBots.store(obj.value(u"muteBots"_q).toBool(false));
+		_streamerCaptureBlock.store(
+			obj.value(u"streamerCaptureBlock"_q).toBool(false));
+		_streamerHidePreviews.store(
+			obj.value(u"streamerHidePreviews"_q).toBool(false));
+		_editHistoryDiffs.store(
+			obj.value(u"editHistoryDiffs"_q).toBool(false));
+		_checkSafeGramUpdates.store(
+			obj.value(u"checkSafeGramUpdates"_q).toBool(false));
+		_minimalLogging.store(
+			obj.value(u"minimalLogging"_q).toBool(false));
+
+		if (obj.contains(u"localMutes"_q)) {
+			stripLegacyMutesFromDisk = true;
+			const auto now = CurrentEpochSecs();
+			for (const auto &value : obj.value(u"localMutes"_q).toArray()) {
+				const auto entry = value.toObject();
+				auto accountOk = false;
+				auto peerOk = false;
+				const auto accountId = entry.value(u"account"_q).toString()
+					.toULongLong(&accountOk);
+				const auto peerId = entry.value(u"peer"_q).toString()
+					.toULongLong(&peerOk);
+				const auto topicRootId = int64(entry.value(u"topic"_q).toInteger(0));
+				const auto until = int64(entry.value(u"until"_q).toInteger(-1));
+				if (accountOk
+					&& peerOk
+					&& peerId
+					&& topicRootId >= 0
+					&& until >= 0
+					&& LocalMuteActive(until, now)) {
+					legacyMutes.push_back({
+						.accountId = accountId,
+						.peerId = peerId,
+						.topicRootId = topicRootId,
+						.until = until,
+					});
+				}
+			}
+		}
+	}
+	if (!legacyMutes.empty()) {
+		ArchiveStore::Instance().importLegacyLocalMutes(legacyMutes);
+	}
+	if (stripLegacyMutesFromDisk) {
+		save();
 	}
 }
 
@@ -176,23 +204,11 @@ void Settings::save() {
 		obj.insert(u"deletedLabel"_q, _deletedLabel);
 		obj.insert(u"localMuteEnabled"_q, _localMuteEnabled.load());
 		obj.insert(u"muteBots"_q, _muteBots.load());
-
-		const auto now = CurrentEpochSecs();
-		auto mutes = QJsonArray();
-		for (const auto &[key, until] : _localMutes) {
-			if (!LocalMuteActive(until, now)) {
-				continue;
-			}
-			auto entry = QJsonObject();
-			entry.insert(u"account"_q, QString::number(key.accountId));
-			entry.insert(u"peer"_q, QString::number(key.peerId));
-			if (key.topicRootId != 0) {
-				entry.insert(u"topic"_q, qint64(key.topicRootId));
-			}
-			entry.insert(u"until"_q, qint64(until));
-			mutes.append(entry);
-		}
-		obj.insert(u"localMutes"_q, mutes);
+		obj.insert(u"streamerCaptureBlock"_q, _streamerCaptureBlock.load());
+		obj.insert(u"streamerHidePreviews"_q, _streamerHidePreviews.load());
+		obj.insert(u"editHistoryDiffs"_q, _editHistoryDiffs.load());
+		obj.insert(u"checkSafeGramUpdates"_q, _checkSafeGramUpdates.load());
+		obj.insert(u"minimalLogging"_q, _minimalLogging.load());
 	}
 
 	const auto dir = QFileInfo(path).absolutePath();
@@ -203,10 +219,9 @@ void Settings::save() {
 		return;
 	}
 	file.write(QJsonDocument(obj).toJson(QJsonDocument::Indented));
-	file.commit();
-	QFile::setPermissions(
-		path,
-		QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+	if (file.commit()) {
+		RestrictFileToOwner(path);
+	}
 }
 
 void Settings::notifyChanged() {
@@ -287,6 +302,163 @@ void Settings::setStreamerMode(bool value) {
 	if (_streamerMode.exchange(value) != value) {
 		notifyChanged();
 	}
+}
+
+bool Settings::streamerCaptureBlock() const {
+	ensureLoaded();
+	return _streamerCaptureBlock.load();
+}
+
+void Settings::setStreamerCaptureBlock(bool value) {
+	ensureLoaded();
+	if (_streamerCaptureBlock.exchange(value) != value) {
+		notifyChanged();
+	}
+}
+
+bool Settings::streamerHidePreviews() const {
+	ensureLoaded();
+	return _streamerHidePreviews.load();
+}
+
+void Settings::setStreamerHidePreviews(bool value) {
+	ensureLoaded();
+	if (_streamerHidePreviews.exchange(value) != value) {
+		notifyChanged();
+	}
+}
+
+bool Settings::editHistoryDiffs() const {
+	ensureLoaded();
+	return _editHistoryDiffs.load();
+}
+
+void Settings::setEditHistoryDiffs(bool value) {
+	ensureLoaded();
+	if (_editHistoryDiffs.exchange(value) != value) {
+		notifyChanged();
+	}
+}
+
+bool Settings::checkSafeGramUpdates() const {
+	ensureLoaded();
+	return _checkSafeGramUpdates.load();
+}
+
+void Settings::setCheckSafeGramUpdates(bool value) {
+	ensureLoaded();
+	if (_checkSafeGramUpdates.exchange(value) != value) {
+		notifyChanged();
+	}
+}
+
+bool Settings::minimalLogging() const {
+	ensureLoaded();
+	return _minimalLogging.load();
+}
+
+void Settings::setMinimalLogging(bool value) {
+	ensureLoaded();
+	if (_minimalLogging.exchange(value) != value) {
+		notifyChanged();
+	}
+}
+
+QByteArray Settings::exportToJson() const {
+	ensureLoaded();
+	QJsonObject obj;
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		obj.insert(u"schema"_q, u"safegram-settings-v1"_q);
+		obj.insert(u"adBlock"_q, _adBlock.load());
+		obj.insert(u"antiDelete"_q, _antiDelete.load());
+		obj.insert(u"antiDeleteOwn"_q, _antiDeleteOwn.load());
+		obj.insert(u"editHistory"_q, _editHistory.load());
+		obj.insert(u"editHistoryDiffs"_q, _editHistoryDiffs.load());
+		obj.insert(u"archiveRetentionDays"_q, _archiveRetentionDays.load());
+		obj.insert(u"streamerMode"_q, _streamerMode.load());
+		obj.insert(u"streamerCaptureBlock"_q, _streamerCaptureBlock.load());
+		obj.insert(u"streamerHidePreviews"_q, _streamerHidePreviews.load());
+		obj.insert(u"hidePhoneNumber"_q, _hidePhoneNumber.load());
+		obj.insert(u"hideStories"_q, _hideStories.load());
+		obj.insert(u"disableAutoNextChannel"_q, _disableAutoNextChannel.load());
+		obj.insert(u"confirmBeforeCall"_q, _confirmBeforeCall.load());
+		obj.insert(u"showSecondsInTime"_q, _showSecondsInTime.load());
+		obj.insert(u"showPeerMetadata"_q, _showPeerMetadata.load());
+		obj.insert(u"compactBubbles"_q, _compactBubbles.load());
+		obj.insert(u"hideClutter"_q, _hideClutter.load());
+		obj.insert(u"recentActionsButton"_q, _recentActionsButton.load());
+		obj.insert(u"maxAccounts"_q, _maxAccounts.load());
+		obj.insert(u"deletedOpacity"_q, _deletedOpacity.load());
+		obj.insert(u"deletedLabel"_q, _deletedLabel);
+		obj.insert(u"localMuteEnabled"_q, _localMuteEnabled.load());
+		obj.insert(u"muteBots"_q, _muteBots.load());
+		obj.insert(u"checkSafeGramUpdates"_q, _checkSafeGramUpdates.load());
+		obj.insert(u"minimalLogging"_q, _minimalLogging.load());
+	}
+	return QJsonDocument(obj).toJson(QJsonDocument::Indented);
+}
+
+bool Settings::importFromJson(const QByteArray &data) {
+	ensureLoaded();
+	auto parseError = QJsonParseError();
+	const auto doc = QJsonDocument::fromJson(data, &parseError);
+	if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+		return false;
+	}
+	const auto obj = doc.object();
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		const auto readBool = [&](QLatin1String key, std::atomic<bool> &dst) {
+			if (obj.contains(key) && obj.value(key).isBool()) {
+				dst.store(obj.value(key).toBool());
+			}
+		};
+		readBool(QLatin1String("adBlock"), _adBlock);
+		readBool(QLatin1String("antiDelete"), _antiDelete);
+		readBool(QLatin1String("antiDeleteOwn"), _antiDeleteOwn);
+		readBool(QLatin1String("editHistory"), _editHistory);
+		readBool(QLatin1String("editHistoryDiffs"), _editHistoryDiffs);
+		readBool(QLatin1String("streamerMode"), _streamerMode);
+		readBool(QLatin1String("streamerCaptureBlock"), _streamerCaptureBlock);
+		readBool(QLatin1String("streamerHidePreviews"), _streamerHidePreviews);
+		readBool(QLatin1String("hidePhoneNumber"), _hidePhoneNumber);
+		readBool(QLatin1String("hideStories"), _hideStories);
+		readBool(QLatin1String("disableAutoNextChannel"), _disableAutoNextChannel);
+		readBool(QLatin1String("confirmBeforeCall"), _confirmBeforeCall);
+		readBool(QLatin1String("showSecondsInTime"), _showSecondsInTime);
+		readBool(QLatin1String("showPeerMetadata"), _showPeerMetadata);
+		readBool(QLatin1String("compactBubbles"), _compactBubbles);
+		readBool(QLatin1String("hideClutter"), _hideClutter);
+		readBool(QLatin1String("recentActionsButton"), _recentActionsButton);
+		readBool(QLatin1String("localMuteEnabled"), _localMuteEnabled);
+		readBool(QLatin1String("muteBots"), _muteBots);
+		readBool(QLatin1String("checkSafeGramUpdates"), _checkSafeGramUpdates);
+		readBool(QLatin1String("minimalLogging"), _minimalLogging);
+
+		if (obj.value(u"archiveRetentionDays"_q).isDouble()) {
+			_archiveRetentionDays.store(NormalizeRetentionDays(
+				obj.value(u"archiveRetentionDays"_q).toInt()));
+		}
+		if (obj.value(u"maxAccounts"_q).isDouble()) {
+			_maxAccounts.store(std::clamp(
+				obj.value(u"maxAccounts"_q).toInt(),
+				kMinAccounts,
+				kMaxAccounts));
+		}
+		if (obj.value(u"deletedOpacity"_q).isDouble()) {
+			_deletedOpacity.store(std::clamp(
+				obj.value(u"deletedOpacity"_q).toInt(),
+				kMinDeletedOpacity,
+				kMaxDeletedOpacity));
+		}
+		if (obj.value(u"deletedLabel"_q).isString()) {
+			_deletedLabel = NormalizeDeletedLabel(
+				obj.value(u"deletedLabel"_q).toString());
+		}
+	}
+	notifyChanged();
+	return true;
 }
 
 bool Settings::hidePhoneNumber() const {
@@ -462,14 +634,10 @@ std::optional<int64> Settings::localMuteUntil(
 		uint64 peerId,
 		int64 topicRootId) const {
 	ensureLoaded();
-	const auto now = CurrentEpochSecs();
-	std::lock_guard<std::mutex> lock(_mutex);
-	const auto i = _localMutes.find(
-		LocalMuteKey{ accountId, peerId, topicRootId });
-	if (i == _localMutes.end() || !LocalMuteActive(i->second, now)) {
-		return std::nullopt;
-	}
-	return i->second;
+	return ArchiveStore::Instance().localMuteUntil(
+		accountId,
+		peerId,
+		topicRootId);
 }
 
 bool Settings::isLocallyMuted(
@@ -492,12 +660,7 @@ void Settings::setLocalMute(
 		int64 topicRootId,
 		int64 until) {
 	ensureLoaded();
-	{
-		std::lock_guard<std::mutex> lock(_mutex);
-		_localMutes[LocalMuteKey{ accountId, peerId, topicRootId }]
-			= std::max(until, int64(0));
-	}
-	notifyChanged();
+	ArchiveStore::Instance().setLocalMute(accountId, peerId, topicRootId, until);
 }
 
 void Settings::clearLocalMute(
@@ -505,54 +668,18 @@ void Settings::clearLocalMute(
 		uint64 peerId,
 		int64 topicRootId) {
 	ensureLoaded();
-	{
-		std::lock_guard<std::mutex> lock(_mutex);
-		if (!_localMutes.erase(
-				LocalMuteKey{ accountId, peerId, topicRootId })) {
-			return;
-		}
-	}
-	notifyChanged();
+	ArchiveStore::Instance().clearLocalMute(accountId, peerId, topicRootId);
 }
 
 std::vector<LocalMuteEntry> Settings::activeLocalMutes(
 		uint64 accountId) const {
 	ensureLoaded();
-	const auto now = CurrentEpochSecs();
-	std::vector<LocalMuteEntry> result;
-	{
-		std::lock_guard<std::mutex> lock(_mutex);
-		for (const auto &[key, until] : _localMutes) {
-			if (key.accountId == accountId && LocalMuteActive(until, now)) {
-				result.push_back({
-					.accountId = key.accountId,
-					.peerId = key.peerId,
-					.topicRootId = key.topicRootId,
-					.until = until,
-				});
-			}
-		}
-	}
-	return result;
+	return ArchiveStore::Instance().activeLocalMutes(accountId);
 }
 
 void Settings::clearAllLocalMutes(uint64 accountId) {
 	ensureLoaded();
-	auto removed = false;
-	{
-		std::lock_guard<std::mutex> lock(_mutex);
-		for (auto i = _localMutes.begin(); i != _localMutes.end();) {
-			if (i->first.accountId == accountId) {
-				i = _localMutes.erase(i);
-				removed = true;
-			} else {
-				++i;
-			}
-		}
-	}
-	if (removed) {
-		notifyChanged();
-	}
+	ArchiveStore::Instance().clearAllLocalMutes(accountId);
 }
 
 bool Settings::muteBots() const {
@@ -580,6 +707,18 @@ rpl::producer<bool> Settings::adBlockValue() const {
 rpl::producer<bool> Settings::streamerModeValue() const {
 	return rpl::single(rpl::empty) | rpl::then(_changes.events())
 		| rpl::map([this] { return streamerMode(); })
+		| rpl::distinct_until_changed();
+}
+
+rpl::producer<bool> Settings::streamerCaptureBlockValue() const {
+	return rpl::single(rpl::empty) | rpl::then(_changes.events())
+		| rpl::map([this] { return streamerCaptureBlock(); })
+		| rpl::distinct_until_changed();
+}
+
+rpl::producer<bool> Settings::streamerHidePreviewsValue() const {
+	return rpl::single(rpl::empty) | rpl::then(_changes.events())
+		| rpl::map([this] { return streamerHidePreviews(); })
 		| rpl::distinct_until_changed();
 }
 

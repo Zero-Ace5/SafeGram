@@ -447,6 +447,14 @@ HistoryWidget::HistoryWidget(
 		_list->onParentGeometryChanged();
 	}), lifetime());
 
+	SafeGram::Settings::Instance().changes(
+	) | rpl::on_next([=] {
+		_pullToNext->setHistory(
+			SafeGram::Settings::Instance().disableAutoNextChannel()
+				? nullptr
+				: _history);
+	}, lifetime());
+
 	_scroll->setBottomContentRequest([=] {
 		if (!_history
 			|| _firstLoadRequest

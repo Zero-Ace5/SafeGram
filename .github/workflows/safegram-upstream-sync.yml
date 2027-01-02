@@ -7,13 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'auto_release merges & builds automatically; pr_only opens a PR for review'
+        description: 'pr_only opens a PR for review (recommended); auto_release merges & builds automatically'
         type: choice
         options:
-          - auto_release
           - pr_only
+          - auto_release
         required: false
-        default: auto_release
+        default: pr_only
       force_tag:
         description: 'Optional upstream tag override (e.g. v7.5.5; empty = latest stable release)'
         type: string
@@ -24,17 +24,17 @@ concurrency:
   group: safegram-upstream-sync
   cancel-in-progress: false
 
-permissions:
-  contents: write
-  pull-requests: write
-  issues: write
-  actions: read
+permissions: {}
 
 jobs:
   check-and-merge:
     name: Check & Merge Upstream Release
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
 
     outputs:
       should_build: ${{ steps.sync.outputs.should_build }}
@@ -43,7 +43,7 @@ jobs:
 
     steps:
       - name: Checkout safegram branch
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: safegram
           fetch-depth: 0
@@ -55,7 +55,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          MODE: ${{ inputs.mode || 'auto_release' }}
+          MODE: ${{ inputs.mode || 'pr_only' }}
           FORCE_TAG: ${{ inputs.force_tag }}
         run: |
           set -euo pipefail
@@ -128,7 +128,7 @@ jobs:
                 echo ""
                 echo "### Resolve Locally"
                 echo '```powershell'
-                echo "cd D:\Projects\SafeGram"
+                echo "cd <path-to-your-safegram-clone>"
                 echo "git fetch upstream --tags"
                 echo "git merge ${UPSTREAM_TAG}"
                 echo "# resolve conflicts, keep only safegram-*.yml in .github/workflows/, then:"
@@ -179,6 +179,9 @@ jobs:
     name: Build & Publish Release
     needs: [check-and-merge]
     if: needs.check-and-merge.outputs.should_build == 'true'
+    permissions:
+      contents: write
+      actions: read
     uses: ./.github/workflows/safegram-win.yml
     with:
       publish_release: true
@@ -192,6 +195,8 @@ jobs:
     if: failure() && needs.check-and-merge.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      issues: write
     steps:
       - name: Create failure tracking issue
         shell: bash

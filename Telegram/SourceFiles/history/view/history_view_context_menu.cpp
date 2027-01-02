@@ -2108,13 +2108,15 @@ void FillContextMenuItems(
 				controller->showToast(u"Copied: "_q + text);
 			},
 			&st::menuIconCopy);
-		const auto excluded = archive.isPeerExcluded(peerId);
+		const auto excluded = archive.isPeerExcluded(accountId, peerId);
 		result->addAction(
 			excluded
 				? u"Enable Anti-Delete for This Chat"_q
 				: u"Exclude This Chat from Anti-Delete"_q,
 			[=] {
-				SafeGram::ArchiveStore::Instance().togglePeerExcluded(peerId);
+				SafeGram::ArchiveStore::Instance().togglePeerExcluded(
+					accountId,
+					peerId);
 				controller->showToast(excluded
 					? u"Local Anti-Delete enabled for this chat."_q
 					: u"This chat is now excluded from Local Anti-Delete."_q);

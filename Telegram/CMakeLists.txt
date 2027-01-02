@@ -2230,6 +2230,8 @@ PRIVATE
     ext/safegram_settings.h
     ext/safegram_ui.cpp
     ext/safegram_ui.h
+    ext/safegram_updater.cpp
+    ext/safegram_updater.h
     settings/sections/settings_news.cpp
     settings/sections/settings_news.h
     settings/sections/settings_news_hidden_channels.cpp
@@ -3213,7 +3215,7 @@ else()
         set(bundle_identifier "com.tdesktop.Telegram")
     endif()
     set(bundle_entitlements "Telegram.entitlements")
-    set(output_name "Telegram")
+    set(output_name "SafeGram")
 endif()
 
 if (CMAKE_GENERATOR STREQUAL Xcode)
@@ -3263,7 +3265,7 @@ target_compile_definitions(Telegram
 PRIVATE
     TDESKTOP_API_ID=${TDESKTOP_API_ID}
     TDESKTOP_API_HASH=${TDESKTOP_API_HASH}
-    G_LOG_DOMAIN="Telegram"
+    G_LOG_DOMAIN="SafeGram"
 )
 
 get_property(is_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
@@ -3279,6 +3281,12 @@ endif()
 set_target_properties(Telegram PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${output_folder})
 
 if (MSVC)
+    file(TO_NATIVE_PATH "${CMAKE_SOURCE_DIR}" safegram_trim_source_dir)
+    target_compile_options(Telegram
+    PRIVATE
+        /guard:cf
+        "/d1trimfile:${safegram_trim_source_dir}"
+    )
     target_link_libraries(Telegram
     PRIVATE
         delayimp
@@ -3287,7 +3295,10 @@ if (MSVC)
     PRIVATE
         # Keep delay-load protection across Qt variants with different imports.
         /IGNORE:4199
+        /GUARD:CF
+        /DEPENDENTLOADFLAG:0x800
         /DELAYLOAD:icu.dll
+        /DELAYLOAD:mscms.dll
     )
     if (DESKTOP_APP_WIN7_PROBE)
         # Probe ordinary imports while keeping the optional Win8+ API sets delayed.

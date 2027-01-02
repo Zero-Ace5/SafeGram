@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/self_destruction_box.h"
 #include "core/application.h"
 #include "core/core_settings.h"
+#include "ext/safegram_settings.h"
 #include "lang/lang_keys.h"
 #include "lottie/lottie_icon.h"
 #include "main/main_session.h"
@@ -156,7 +157,10 @@ void RenameBox(not_null<Ui::GenericBox*> box) {
 }
 
 [[nodiscard]] QString LocationAndDate(const EntryData &entry) {
-	return (entry.location.isEmpty() ? entry.ip : entry.location)
+	const auto location = SafeGram::Settings::Instance().streamerMode()
+		? u"Hidden"_q
+		: (entry.location.isEmpty() ? entry.ip : entry.location);
+	return location
 		+ (entry.hash
 			? (' ' + Ui::kQBullet + ' ' + entry.active)
 			: QString());
@@ -458,15 +462,16 @@ void SessionInfoBox(
 		tr::lng_sessions_system(),
 		data.system,
 		st::menuIconInfo);
+	const auto streamer = SafeGram::Settings::Instance().streamerMode();
 	AddSessionInfoRow(
 		container,
 		tr::lng_sessions_ip(),
-		data.ip,
+		streamer ? u"•••.•••.•••.•••"_q : data.ip,
 		st::menuIconIpAddress);
 	AddSessionInfoRow(
 		container,
 		tr::lng_sessions_location(),
-		data.location,
+		streamer ? u"Hidden"_q : data.location,
 		st::menuIconAddress);
 
 	AddSkip(container, st::sessionValueSkip);

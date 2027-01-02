@@ -1908,25 +1908,28 @@ BlockPart DetailsFiller::makeInfo() {
 		if (!_topic) {
 			setupAboutContextMenu(about.text, AboutWithAdvancedValue(_peer));
 			SetupAboutPeerIdDrag(about.text, _peer);
-			if (SafeGram::Settings::Instance().showPeerMetadata()) {
-				const auto peerIdText = SafeGram::FormatPeerId(_peer->id);
-				const auto dcId = SafeGram::PeerDcId(_peer);
-				auto metaValue = peerIdText;
-				if (dcId > 0) {
-					metaValue += u"  •  DC "_q + QString::number(dcId);
-				}
-				if (const auto user = _peer->asUser()) {
-					const auto est = SafeGram::EstimateRegistrationDate(
-						peerToUser(user->id).bare);
-					if (!est.isEmpty()) {
-						metaValue += u"  •  "_q + est;
-					}
-				}
-				addInfoOneLine(
-					rpl::single(u"Peer ID / Info"_q),
-					rpl::single(TextWithEntities{ metaValue }),
-					u"Copy Peer ID"_q);
+			const auto peerIdText = SafeGram::FormatPeerId(_peer->id);
+			const auto dcId = SafeGram::PeerDcId(_peer);
+			auto metaValue = peerIdText;
+			if (dcId > 0) {
+				metaValue += u"  •  DC "_q + QString::number(dcId);
 			}
+			if (const auto user = _peer->asUser()) {
+				const auto est = SafeGram::EstimateRegistrationDate(
+					peerToUser(user->id).bare);
+				if (!est.isEmpty()) {
+					metaValue += u"  •  "_q + est;
+				}
+			}
+			addInfoOneLine(
+				rpl::single(u"Peer ID / Info"_q),
+				SafeGram::Settings::Instance().showPeerMetadataValue(
+				) | rpl::map([metaValue](bool shown) {
+					return shown
+						? TextWithEntities{ metaValue }
+						: TextWithEntities();
+				}),
+				u"Copy Peer ID"_q);
 		}
 	}
 	raw->toggleOn(tracker.atLeastOneShownValue());

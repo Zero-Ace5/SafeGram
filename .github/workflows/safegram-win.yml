@@ -61,13 +61,17 @@ on:
         required: false
       TDESKTOP_API_HASH:
         required: false
+      WINDOWS_SIGN_PFX_B64:
+        required: false
+      WINDOWS_SIGN_PASSWORD:
+        required: false
 
 concurrency:
   group: safegram-win64-${{ inputs.release_tag || github.ref }}
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   prepare-cache:
@@ -79,6 +83,7 @@ jobs:
       sdk: ${{ steps.meta.outputs.sdk }}
       cache_key: ${{ steps.meta.outputs.cache_key }}
       build_sha: ${{ steps.meta.outputs.build_sha }}
+      app_version: ${{ steps.meta.outputs.app_version }}
 
     env:
       PREPARE_PATH: "Telegram/build/prepare/prepare.py"
@@ -112,13 +117,14 @@ jobs:
           mklink /d %GITHUB_WORKSPACE%\TBuild %userprofile%\TBuild
           echo TBUILD=%GITHUB_WORKSPACE%\TBuild>>%GITHUB_ENV%
           echo LibrariesPath=%GITHUB_WORKSPACE%\TBuild\Libraries\win64>>%GITHUB_ENV%
+          echo RUSTFLAGS=--remap-path-prefix=%userprofile%\TBuild=/tbuild --remap-path-prefix=%GITHUB_WORKSPACE%\TBuild=/tbuild>>%GITHUB_ENV%
 
       - name: Resolve repository name
         shell: bash
         run: echo "REPO_NAME=${GITHUB_REPOSITORY##*/}" >> $GITHUB_ENV
 
       - name: Checkout repository with submodules
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.build_ref || github.ref }}
           submodules: recursive
@@ -143,6 +149,9 @@ jobs:
           BUILD_SHA="$(git -C "$TBUILD/$REPO_NAME" rev-parse HEAD)"
           echo "build_sha=$BUILD_SHA" >> $GITHUB_OUTPUT
 
+          APP_VERSION="$(awk '/^AppVersionStrSmall[[:space:]]+/ { gsub(/\r/, "", $2); print $2; exit }' "$TBUILD/$REPO_NAME/Telegram/build/version")"
+          echo "app_version=$APP_VERSION" >> $GITHUB_OUTPUT
+
           git config --global user.email "ci@safegram.local"
           git config --global user.name "SafeGram CI"
 
@@ -162,6 +171,12 @@ jobs:
             Write-Host "Installing MSVC 14.44 toolset and Windows SDK 26100..."
             $exe = Join-Path $env:RUNNER_TEMP 'vs_buildtools.exe'
             Invoke-WebRequest -Uri https://aka.ms/vs/17/release/vs_buildtools.exe -OutFile $exe
+            $sig = Get-AuthenticodeSignature -FilePath $exe
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'CN=Microsoft Corporation') {
+              Remove-Item $exe -Force -ErrorAction SilentlyContinue
+              Write-Error "Invalid Authenticode signature on vs_buildtools.exe: status=$($sig.Status) subject=$($sig.SignerCertificate.Subject)"
+              exit 1
+            }
             $p = Start-Process -FilePath $exe -Wait -PassThru -ArgumentList `
               '--quiet','--wait','--norestart','--nocache', `
               '--add','Microsoft.VisualStudio.Workload.VCTools', `
@@ -172,7 +187,7 @@ jobs:
           }
 
       - name: Initialize Native Tools Command Prompt (x64, toolset 14.44)
-        uses: Eden-CI/msvc-dev-cmd@master
+        uses: Eden-CI/msvc-dev-cmd@1bd71f95d6f3d1b2b3395b335cc63bcdc90cf223 # master
         with:
           arch: x64
           sdk: ${{ env.SDK }}
@@ -185,7 +200,7 @@ jobs:
 
       - name: Restore ThirdParty cache
         id: cache-third-party
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ env.TBUILD }}\ThirdParty
           key: ${{ runner.OS }}-${{ runner.arch }}-third-party-${{ env.CACHE_KEY }}
@@ -193,7 +208,7 @@ jobs:
 
       - name: Restore Libraries cache
         id: cache-libs
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ env.LibrariesPath }}
           key: ${{ runner.OS }}-safegram-win64-release-libs-${{ env.CACHE_KEY }}
@@ -220,14 +235,14 @@ jobs:
 
       - name: Save ThirdParty cache
         if: steps.cache-third-party.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ env.TBUILD }}\ThirdParty
           key: ${{ steps.cache-third-party.outputs.cache-primary-key }}
 
       - name: Save Libraries cache
         if: steps.cache-libs.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ env.LibrariesPath }}
           key: ${{ steps.cache-libs.outputs.cache-primary-key }}
@@ -255,7 +270,7 @@ jobs:
         shell: pwsh
         env:
           API_ID: ${{ secrets.TDESKTOP_API_ID || vars.TDESKTOP_API_ID }}
-          API_HASH: ${{ secrets.TDESKTOP_API_HASH || vars.TDESKTOP_API_HASH }}
+          API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
           ALLOW_TEST: ${{ inputs.use_test_api == true }}
         run: |
           if (-not [string]::IsNullOrWhiteSpace($env:API_HASH)) {
@@ -263,9 +278,9 @@ jobs:
           }
           if ([string]::IsNullOrWhiteSpace($env:API_ID) -or [string]::IsNullOrWhiteSpace($env:API_HASH)) {
             if ($env:ALLOW_TEST -eq 'True') {
-              Write-Warning "TDESKTOP_API_ID/TDESKTOP_API_HASH not set; proceeding with TDESKTOP_API_TEST=ON."
+              Write-Warning "TDESKTOP_API_ID/TDESKTOP_API_HASH secret not set; proceeding with TDESKTOP_API_TEST=ON."
             } else {
-              Write-Error "Missing TDESKTOP_API_ID and/or TDESKTOP_API_HASH. Add them under Settings -> Secrets and variables -> Actions -> Secrets (or re-run with use_test_api=true)."
+              Write-Error "Missing TDESKTOP_API_ID and/or secrets.TDESKTOP_API_HASH. Add them under Settings -> Secrets and variables -> Actions -> Secrets (or re-run with use_test_api=true)."
               exit 1
             }
           }
@@ -292,13 +307,14 @@ jobs:
           mklink /d %GITHUB_WORKSPACE%\TBuild %userprofile%\TBuild
           echo TBUILD=%GITHUB_WORKSPACE%\TBuild>>%GITHUB_ENV%
           echo LibrariesPath=%GITHUB_WORKSPACE%\TBuild\Libraries\win64>>%GITHUB_ENV%
+          echo RUSTFLAGS=--remap-path-prefix=%userprofile%\TBuild=/tbuild --remap-path-prefix=%GITHUB_WORKSPACE%\TBuild=/tbuild>>%GITHUB_ENV%
 
       - name: Resolve repository name
         shell: bash
         run: echo "REPO_NAME=${GITHUB_REPOSITORY##*/}" >> $GITHUB_ENV
 
       - name: Checkout repository with submodules
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.build_ref || github.ref }}
           submodules: recursive
@@ -321,6 +337,12 @@ jobs:
             Write-Host "Installing MSVC 14.44 toolset and Windows SDK 26100..."
             $exe = Join-Path $env:RUNNER_TEMP 'vs_buildtools.exe'
             Invoke-WebRequest -Uri https://aka.ms/vs/17/release/vs_buildtools.exe -OutFile $exe
+            $sig = Get-AuthenticodeSignature -FilePath $exe
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'CN=Microsoft Corporation') {
+              Remove-Item $exe -Force -ErrorAction SilentlyContinue
+              Write-Error "Invalid Authenticode signature on vs_buildtools.exe: status=$($sig.Status) subject=$($sig.SignerCertificate.Subject)"
+              exit 1
+            }
             $p = Start-Process -FilePath $exe -Wait -PassThru -ArgumentList `
               '--quiet','--wait','--norestart','--nocache', `
               '--add','Microsoft.VisualStudio.Workload.VCTools', `
@@ -331,7 +353,7 @@ jobs:
           }
 
       - name: Initialize Native Tools Command Prompt (x64, toolset 14.44)
-        uses: Eden-CI/msvc-dev-cmd@master
+        uses: Eden-CI/msvc-dev-cmd@1bd71f95d6f3d1b2b3395b335cc63bcdc90cf223 # master
         with:
           arch: x64
           sdk: ${{ env.SDK }}
@@ -344,14 +366,14 @@ jobs:
 
       - name: Restore ThirdParty cache
         id: cache-third-party
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ env.TBUILD }}\ThirdParty
           key: ${{ runner.OS }}-${{ runner.arch }}-third-party-${{ env.CACHE_KEY }}
 
       - name: Restore Libraries cache
         id: cache-libs
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ env.LibrariesPath }}
           key: ${{ runner.OS }}-safegram-win64-release-libs-${{ env.CACHE_KEY }}
@@ -421,16 +443,14 @@ jobs:
       - name: Configure and build SafeGram (Release x64)
         env:
           TDESKTOP_API_ID: ${{ secrets.TDESKTOP_API_ID || vars.TDESKTOP_API_ID }}
-          TDESKTOP_API_HASH: ${{ secrets.TDESKTOP_API_HASH || vars.TDESKTOP_API_HASH }}
+          TDESKTOP_API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
         run: |
           if not "%TDESKTOP_API_HASH%"=="" echo ::add-mask::%TDESKTOP_API_HASH%
           cd %TBUILD%\%REPO_NAME%\Telegram
 
-          if "%TDESKTOP_API_ID%"=="" (
-            set API_FLAGS=-D TDESKTOP_API_TEST=ON
-          ) else (
-            set API_FLAGS=-D TDESKTOP_API_ID=%TDESKTOP_API_ID% -D TDESKTOP_API_HASH=%TDESKTOP_API_HASH%
-          )
+          set API_FLAGS=
+          if "%TDESKTOP_API_ID%"=="" set API_FLAGS=-D TDESKTOP_API_TEST=ON
+          if "%TDESKTOP_API_HASH%"=="" set API_FLAGS=-D TDESKTOP_API_TEST=ON
 
           if "%BUILD_JOBS%"=="" set BUILD_JOBS=2
           where ninja >nul 2>nul
@@ -469,30 +489,91 @@ jobs:
 
           :build_done
 
+      - name: Optional Authenticode code signing
+        shell: pwsh
+        env:
+          PFX_B64: ${{ secrets.WINDOWS_SIGN_PFX_B64 }}
+          PFX_PASS: ${{ secrets.WINDOWS_SIGN_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:PFX_B64) -or [string]::IsNullOrWhiteSpace($env:PFX_PASS)) {
+            Write-Host "Authenticode secrets not configured; skipping signing."
+            exit 0
+          }
+          Write-Output "::add-mask::$env:PFX_PASS"
+          $outDir = Join-Path $env:TBUILD "$env:REPO_NAME\out\Release"
+          $targets = @(
+            (Join-Path $outDir "SafeGram.exe"),
+            (Join-Path $outDir "modules\x64\TelegramWidgetHelper.exe")
+          ) | Where-Object { Test-Path $_ }
+          $pfxPath = Join-Path $env:RUNNER_TEMP "safegram-sign.pfx"
+          try {
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:PFX_B64))
+            foreach ($bin in $targets) {
+              & signtool sign /f $pfxPath /p $env:PFX_PASS /fd sha256 /tr http://timestamp.digicert.com /td sha256 $bin
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          } finally {
+            Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Package portable build and SHA-256 checksums
         shell: pwsh
         run: |
-          $outDir = Join-Path $env:TBUILD "$env:REPO_NAME\out\Release"
-          $exe = Join-Path $outDir "Telegram.exe"
+          $repoDir = Join-Path $env:TBUILD $env:REPO_NAME
+          $outDir = Join-Path $repoDir "out\Release"
+          $exe = Join-Path $outDir "SafeGram.exe"
           if (-not (Test-Path $exe)) {
-            Write-Error "Build output not found at $exe"
+            $exe = Join-Path $outDir "Telegram.exe"
+          }
+          if (-not (Test-Path $exe)) {
+            Write-Error "Build output not found in $outDir"
             exit 1
           }
-          $pkgDir = Join-Path $env:RUNNER_TEMP "SafeGram-win64-portable"
-          New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
-          Copy-Item $exe (Join-Path $pkgDir "SafeGram.exe")
+          $stageParent = Join-Path $env:RUNNER_TEMP "stage-portable"
+          $pkgRoot = Join-Path $stageParent "SafeGram"
+          Remove-Item $stageParent -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $pkgRoot | Out-Null
+          Copy-Item $exe (Join-Path $pkgRoot "SafeGram.exe")
+
+          foreach ($doc in @("LICENSE", "LEGAL")) {
+            $docPath = Join-Path $repoDir $doc
+            if (Test-Path $docPath) {
+              Copy-Item $docPath (Join-Path $pkgRoot $doc)
+            }
+          }
+
+          $helperSrc = Join-Path $outDir "modules\x64\TelegramWidgetHelper.exe"
+          if (Test-Path $helperSrc) {
+            $helperDstDir = Join-Path $pkgRoot "modules\x64"
+            New-Item -ItemType Directory -Force -Path $helperDstDir | Out-Null
+            Copy-Item $helperSrc (Join-Path $helperDstDir "TelegramWidgetHelper.exe")
+          }
+          $d3dSrc = Join-Path $outDir "modules\x64\d3d\d3dcompiler_47.dll"
+          if (Test-Path $d3dSrc) {
+            $d3dDstDir = Join-Path $pkgRoot "modules\x64\d3d"
+            New-Item -ItemType Directory -Force -Path $d3dDstDir | Out-Null
+            Copy-Item $d3dSrc (Join-Path $d3dDstDir "d3dcompiler_47.dll")
+          }
+
           $zipPath = Join-Path $env:RUNNER_TEMP "SafeGram-win64-portable.zip"
-          Compress-Archive -Path (Join-Path $pkgDir "*") -DestinationPath $zipPath -Force
-          $exeHash = (Get-FileHash (Join-Path $pkgDir "SafeGram.exe") -Algorithm SHA256).Hash.ToLower()
+          Compress-Archive -Path $pkgRoot -DestinationPath $zipPath -Force
+
+          $sums = @()
+          $exeHash = (Get-FileHash (Join-Path $pkgRoot "SafeGram.exe") -Algorithm SHA256).Hash.ToLower()
+          $sums += "$exeHash  SafeGram/SafeGram.exe"
+          $helperPacked = Join-Path $pkgRoot "modules\x64\TelegramWidgetHelper.exe"
+          if (Test-Path $helperPacked) {
+            $helperHash = (Get-FileHash $helperPacked -Algorithm SHA256).Hash.ToLower()
+            $sums += "$helperHash  SafeGram/modules/x64/TelegramWidgetHelper.exe"
+          }
           $zipHash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLower()
-          @(
-            "$exeHash  SafeGram.exe"
-            "$zipHash  SafeGram-win64-portable.zip"
-          ) | Set-Content -Path (Join-Path $env:RUNNER_TEMP "SHA256SUMS.txt") -Encoding ascii
+          $sums += "$zipHash  SafeGram-win64-portable.zip"
+
+          $sums | Set-Content -Path (Join-Path $env:RUNNER_TEMP "SHA256SUMS.txt") -Encoding ascii
           Get-Content (Join-Path $env:RUNNER_TEMP "SHA256SUMS.txt")
 
       - name: Upload portable artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: SafeGram-win64-portable
           path: |
@@ -500,27 +581,62 @@ jobs:
             ${{ runner.temp }}/SHA256SUMS.txt
           retention-days: 14
 
-      - name: Publish GitHub Release
-        if: ${{ github.event_name == 'push' || inputs.publish_release == true }}
+  publish-release:
+    name: Publish GitHub Release
+    needs: [prepare-cache, build-win64]
+    if: ${{ inputs.warm_cache_only != true && (github.event_name == 'push' || inputs.publish_release == true) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+
+    steps:
+      - name: Download portable artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: SafeGram-win64-portable
+          path: ${{ runner.temp }}/release-assets
+
+      - name: Verify SHA-256 and publish release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           INPUT_TAG: ${{ inputs.release_tag }}
           REF_NAME: ${{ inputs.build_ref || github.ref }}
+          BUILD_SHA: ${{ needs.prepare-cache.outputs.build_sha }}
+          APP_VERSION: ${{ needs.prepare-cache.outputs.app_version }}
         run: |
+          $assetsDir = Join-Path $env:RUNNER_TEMP "release-assets"
+          $zipPath = Join-Path $assetsDir "SafeGram-win64-portable.zip"
+          $sumsPath = Join-Path $assetsDir "SHA256SUMS.txt"
+          if (-not (Test-Path $zipPath) -or -not (Test-Path $sumsPath)) {
+            Write-Error "Expected portable zip and SHA256SUMS.txt not found."
+            exit 1
+          }
+          $expectedLine = Get-Content $sumsPath | Where-Object { $_ -match 'SafeGram-win64-portable\.zip$' } | Select-Object -First 1
+          if (-not $expectedLine) {
+            Write-Error "Zip checksum missing from SHA256SUMS.txt"
+            exit 1
+          }
+          $expectedHash = ($expectedLine -split '\s+')[0].ToLower()
+          $actualHash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLower()
+          if ($expectedHash -ne $actualHash) {
+            Write-Error "SHA-256 mismatch! expected=$expectedHash actual=$actualHash"
+            exit 1
+          }
+
           if (-not [string]::IsNullOrWhiteSpace($env:INPUT_TAG)) {
             $tag = $env:INPUT_TAG
           } elseif ($env:REF_NAME -like 'refs/tags/*') {
             $tag = $env:REF_NAME -replace '^refs/tags/', ''
           } else {
-            $verFile = Join-Path $env:TBUILD "$env:REPO_NAME\Telegram\build\version"
-            $verLine = Get-Content $verFile | Where-Object { $_ -match '^AppVersionStrSmall\s+(\S+)' } | Select-Object -First 1
-            if (-not ($verLine -match '^AppVersionStrSmall\s+(\S+)')) {
-              Write-Error "Could not parse AppVersionStrSmall from $verFile"
+            if ([string]::IsNullOrWhiteSpace($env:APP_VERSION)) {
+              Write-Error "Missing APP_VERSION output from prepare-cache."
               exit 1
             }
-            $prefix = "safegram-v$($Matches[1])-"
+            $prefix = "safegram-v$env:APP_VERSION-"
             $rawTags = gh api --paginate "repos/$env:GITHUB_REPOSITORY/git/matching-refs/tags/$prefix" --jq '.[].ref'
             if ($LASTEXITCODE -ne 0) {
               Write-Error "Failed to query existing tags from GitHub API."
@@ -549,8 +665,6 @@ jobs:
             Write-Error "Invalid release tag '$tag'."
             exit 1
           }
-          $zipPath = Join-Path $env:RUNNER_TEMP "SafeGram-win64-portable.zip"
-          $sumsPath = Join-Path $env:RUNNER_TEMP "SHA256SUMS.txt"
           $shortSha = $env:BUILD_SHA.Substring(0, 7)
           $runUrl = "https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
           $notes = @"
@@ -558,7 +672,7 @@ jobs:
 
           - **Build commit:** ``$env:BUILD_SHA`` (``$shortSha``)
           - **Build run:** $runUrl
-          - **Security:** Upstream auto-updater & crash reports disabled at compile time; zero Ghost Mode, zero plugins, zero third-party telemetry.
+          - **License:** GNU GPL v3 (with OpenSSL exception)
 
           ### Checksums
           ``````

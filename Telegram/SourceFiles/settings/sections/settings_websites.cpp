@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "apiwrap.h"
 #include "boxes/peer_list_box.h"
 #include "data/data_user.h"
+#include "ext/safegram_settings.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "settings/sections/settings_active_sessions.h"
@@ -101,7 +102,10 @@ private:
 }
 
 [[nodiscard]] QString LocationAndDate(const EntryData &entry) {
-	return (entry.location.isEmpty() ? entry.ip : entry.location)
+	const auto location = SafeGram::Settings::Instance().streamerMode()
+		? u"Hidden"_q
+		: (entry.location.isEmpty() ? entry.ip : entry.location);
+	return location
 		+ (entry.hash
 			? ((' ' + Ui::kQBullet + ' ') + entry.active)
 			: QString());
@@ -153,15 +157,16 @@ void InfoBox(
 		tr::lng_sessions_browser(),
 		JoinNonEmpty({ data.browser, data.platform }),
 		st::menuIconDevices);
+	const auto streamer = SafeGram::Settings::Instance().streamerMode();
 	AddSessionInfoRow(
 		container,
 		tr::lng_sessions_ip(),
-		data.ip,
+		streamer ? u"•••.•••.•••.•••"_q : data.ip,
 		st::menuIconIpAddress);
 	AddSessionInfoRow(
 		container,
 		tr::lng_sessions_location(),
-		data.location,
+		streamer ? u"Hidden"_q : data.location,
 		st::menuIconAddress);
 
 	Ui::AddSkip(container, st::sessionValueSkip);
@@ -186,7 +191,9 @@ Row::Row(not_null<RowDelegate*> delegate, const EntryData &data)
 , _delegate(delegate)
 , _location(st::defaultTextStyle, LocationAndDate(data))
 , _data(data) {
-	setCustomStatus(_data.ip);
+	setCustomStatus(SafeGram::Settings::Instance().streamerMode()
+		? u"•••.•••.•••.•••"_q
+		: _data.ip);
 }
 
 void Row::update(const EntryData &data) {
